@@ -105,14 +105,14 @@ async function resolveFb(u) {
 const directCache = {};
 async function resolveDirect(u) {
   if (directCache[u] !== undefined) return directCache[u];
-  let mp4 = '';
+  let mp4 = '', img = '';
   try {
     const j = await getJSON('https://api.microlink.io/?video=true&url=' + encodeURIComponent(u));
     const d = (j && j.data) || {};
-    mp4 = safeUrl(d.video && d.video.url) || '';
+    mp4 = safeUrl(d.video && d.video.url) || ''; img = safeUrl(d.image && d.image.url) || '';
     if (!mp4) { const all = deepDecode(JSON.stringify(j)); mp4 = (all.match(/https:\/\/[^"'\s]+?\.(?:xhscdn|xiaohongshu)\.com\/[^"'\s]+?(?:\.mp4|stream\/[^"'\s]+)/) || [])[0] || ''; }
   } catch (e) {}
-  return (directCache[u] = mp4);
+  return (directCache[u] = { mp4, img });
 }
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
 /* Fill in id / title / thumbnail using the platforms' public oEmbed endpoints. */
@@ -150,6 +150,18 @@ const isPortrait = c => ['tiktok', 'instagram'].includes(c.platform) || (c.platf
 
 /* Mounts a player for clip `c` into `box`. opts: {loop, start, end, onTime(t,dur), onReady(dur)}
    Returns {seek, play, pause, time(), dur(), canSeek, destroy, setLoop, setRange} */
+/* start with sound; if the browser refuses, play muted and show a one-tap "Sound on" button */
+function soundOn(v, wrap) {
+  if (!v.autoplay) return;
+  v.muted = false; v.autoplay = false;
+  const p = v.play(); if (!p || !p.catch) return;
+  p.catch(() => {
+    v.muted = true; v.play().catch(() => {});
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'absolute top-3 right-3 z-10 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-light-primary text-light-on-primary font-label text-label-sm';
+    b.innerHTML = ms('volume_up', 'text-[16px]') + 'Sound on'; b.onclick = e => { e.stopPropagation(); v.muted = false; v.play().catch(() => {}); b.remove(); };
+    wrap.appendChild(b);
+  });
+}
 function mountPlayer(box, c, opts = {}) {
   let st = +opts.start || 0, en = +opts.end || 0, loop = opts.loop !== false, t = 0, d = 0, dead = false;
   const api = { canSeek: false, time: () => t, dur: () => d, seek() {}, play() {}, pause() {}, rate() {}, destroy() { dead = true; }, setLoop(v) { loop = v; }, setRange(a, b) { st = +a || 0; en = +b || 0; } };
@@ -174,7 +186,7 @@ function mountPlayer(box, c, opts = {}) {
     v.onloadedmetadata = () => { d = v.duration; if (v.videoWidth < v.videoHeight) portrait(); v.currentTime = st; opts.onReady && opts.onReady(d); };
     v.ontimeupdate = () => tick(v.currentTime, v.duration); v.onended = () => { if (loop) { v.currentTime = st; v.play(); } };
     v.onerror = () => fallback(failMsg);
-    wrap.appendChild(v);
+    wrap.appendChild(v); soundOn(v, wrap);
     Object.assign(api, { canSeek: true, seek: x => { v.currentTime = x; }, play: () => v.play().catch(() => {}), pause: () => v.pause(), rate: r => v.playbackRate = r, destroy() { dead = true; v.pause(); v.removeAttribute('src'); } });
   };
   if (c.platform === 'file' || c.hasFile) {
@@ -186,7 +198,7 @@ function mountPlayer(box, c, opts = {}) {
       v.onloadedmetadata = () => { d = v.duration; if (v.videoWidth < v.videoHeight) portrait(); v.currentTime = st; opts.onReady && opts.onReady(d); };
       v.ontimeupdate = () => tick(v.currentTime, v.duration);
       v.onended = () => { if (loop) { v.currentTime = st; v.play(); } };
-      wrap.appendChild(v);
+      wrap.appendChild(v); soundOn(v, wrap);
       Object.assign(api, { canSeek: true, seek: x => { v.currentTime = x; }, play: () => v.play().catch(() => {}), pause: () => v.pause(), rate: r => v.playbackRate = r, destroy() { dead = true; v.pause(); URL.revokeObjectURL(url); } });
     });
     return api;
@@ -198,7 +210,7 @@ function mountPlayer(box, c, opts = {}) {
       if (dead) return;
       p = new YT.Player(div, { videoId: c.vid, width: '100%', height: '100%', playerVars: { start: Math.floor(st), playsinline: 1, rel: 0, modestbranding: 1, autoplay: opts.autoplay ? 1 : 0, mute: opts.muted ? 1 : 0 },
         events: {
-          onReady: () => { d = p.getDuration(); opts.onReady && opts.onReady(d); poll = setInterval(() => { if (!dead && p.getCurrentTime) tick(p.getCurrentTime(), p.getDuration()); }, 250); },
+          onReady: () => { if (!opts.muted) { try { p.unMute(); p.setVolume(100); if (opts.autoplay) p.playVideo(); } catch (e) {} } d = p.getDuration(); opts.onReady && opts.onReady(d); poll = setInterval(() => { if (!dead && p.getCurrentTime) tick(p.getCurrentTime(), p.getDuration()); }, 250); },
           onStateChange: e => { if (e.data === 0 && loop) { p.seekTo(st, true); p.playVideo(); } }
         } });
       const f = wrap.querySelector('iframe'); if (f) { f.className = 'absolute inset-0 w-full h-full border-0'; }
@@ -214,7 +226,7 @@ function mountPlayer(box, c, opts = {}) {
       if (e.source !== f.contentWindow) return;
       let m = e.data; if (typeof m === 'string') { try { m = JSON.parse(m); } catch (x) { return; } }
       if (!m || !m['x-tiktok-player']) return;
-      if (m.type === 'onPlayerReady') { if (st) send('seekTo', st); opts.onReady && opts.onReady(0); }
+      if (m.type === 'onPlayerReady') { if (st) send('seekTo', st); if (!opts.muted) send('unMute'); if (opts.autoplay) send('play'); opts.onReady && opts.onReady(0); }
       if (m.type === 'onCurrentTime' && m.value) tick(+m.value.currentTime || 0, +m.value.duration || 0);
       if (m.type === 'onStateChange' && m.value === 0 && loop) { send('seekTo', st); send('play'); }
     };
@@ -238,8 +250,9 @@ function mountPlayer(box, c, opts = {}) {
   }
   if (c.platform === 'red') {
     fallback('Opening RedNote video…');
-    resolveDirect(c.url).then(mp4 => {
+    resolveDirect(c.url).then(({ mp4, img }) => {
       if (dead) return;
+      if (img) saveCoverFrom(c.id, img);
       if (mp4) playDirect(mp4, 'RedNote blocked this video from playing outside its app. Save it (or screen-record it) and attach it in Edit — it will then play and loop here.');
       else fallback('Couldn’t open this RedNote video. Save it (or screen-record it) and attach it in Edit — it will then play and loop here.');
     });
@@ -274,6 +287,16 @@ async function grabCover(url) {
     return await shrinkImage(b);
   } catch (e) { return ''; }
 }
+/* keep a cover for a clip: try to store the picture itself; if the site blocks that, remember its address */
+async function saveCoverFrom(id, imgUrl) {
+  const c = getClip(id); if (!c || hasStatic(c)) return;
+  let data = '';
+  try { const r = await fetch(imgUrl, { referrerPolicy: 'no-referrer' }); if (r.ok) { const b = await r.blob(); if (/^image\//.test(b.type)) data = await shrinkImage(b); } } catch (e) {}
+  if (!data) data = await grabCover(c.url);
+  const cur = getClip(id); if (!cur) return;
+  if (data) cur.thumb = data; else cur.thumbUrl = imgUrl;
+  cur.coverTried = 1; save();
+}
 let coverQueue = Promise.resolve();
 function ensureCover(c) {
   if (hasStatic(c) || c.coverTried || !safeUrl(c.url) || !['tiktok', 'instagram', 'facebook', 'red'].includes(c.platform)) return;
@@ -296,6 +319,7 @@ function previewSrc(c) {
 function coverMedia(c) {
   const ph = `<div class="absolute inset-0 flex items-center justify-center bg-light-surface-container-high text-light-primary">${ms(ICON[base(c.part)] || 'fitness_center', 'text-[32px]')}</div>`;
   if (hasStatic(c)) return `<div data-cover="${c.id}" class="absolute inset-0"><img src="${esc(c.thumb)}" alt="" loading="lazy" class="w-full h-full object-cover"></div>`;
+  if (safeUrl(c.thumbUrl)) return `<div data-cover="${c.id}" class="absolute inset-0">${ph}<img src="${esc(c.thumbUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()"></div>`;
   ensureCover(c);
   const src = previewSrc(c);
   return `<div data-cover="${c.id}" class="absolute inset-0">${ph}${src ? `<div class="absolute inset-0 overflow-hidden pointer-events-none" data-live="${esc(src)}" data-plat="${c.platform}"></div>` : ''}</div>`;
@@ -442,7 +466,7 @@ function openSheet(html) {
   s.classList.remove('hidden'); s.classList.add('flex'); document.body.style.overflow = 'hidden';
 }
 function closeSheet(silent) { const s = $('#sheet'); if (s.classList.contains('hidden')) return; if (sheetPlayer) { sheetPlayer.destroy(); sheetPlayer = null; } s.classList.add('hidden'); s.classList.remove('flex'); s.innerHTML = ''; document.body.style.overflow = ''; }
-let sheetPlayer = null;
+let sheetPlayer = null; const retried = {};
 function watch(id) {
   const c = getClip(id); if (!c) return;
   const p = PLAT[c.platform] || PLAT.link, cues = (c.notes || '').split('\n').map(s => s.trim()).filter(Boolean);
@@ -453,6 +477,7 @@ function watch(id) {
     <div class="grid grid-cols-2 gap-gutter-sm"><a href="#edit/${c.id}" class="${C.btnS}">${ms('content_cut', 'text-[18px]')}<span class="font-label text-label-lg">Edit clip</span></a><button type="button" data-addto="${c.id}" class="${C.btnS}">${ms('playlist_add', 'text-[18px]')}<span class="font-label text-label-lg">Add to routine</span></button></div>
     <button type="button" data-delclip="${c.id}" class="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-full text-light-error font-label text-label-lg">${ms('delete', 'text-[18px]')}Delete clip</button>
     ${safeUrl(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener" class="font-label text-label-sm text-light-on-surface-variant text-center underline">Open original in ${p.name}</a>` : ''}`);
+  if (!hasStatic(c) && !retried[c.id]) { retried[c.id] = 1; c.coverTried = 0; ensureCover(c); }
   sheetPlayer = mountPlayer($('#wp'), c, { start: c.start, end: c.end, loop: true, autoplay: true });
   const note = $('#wpNote');
   if (c.end && ['instagram', 'facebook'].includes(c.platform)) note.textContent = `${p.name} doesn’t allow jumping to a time — scrub to ${fmt(c.start || 0)}.`;
@@ -749,7 +774,7 @@ function viewGym() {
     </section>`;
   R.foot().innerHTML = footBar(`<div class="flex flex-col min-w-0">${g.cur > 0 ? `<button type="button" data-act="prevx" class="text-left font-label text-label-sm text-light-primary">‹ Previous</button>` : ''}<span class="font-label text-label-sm text-light-on-surface-variant">${nc ? `Up next (${g.cur + 2}/${g.ex.length})` : 'Last exercise'}</span><span class="font-title text-title-md text-light-on-surface truncate">${nc ? esc(nc.title) : 'Finish & save workout'}</span></div>
     ${nc ? `<button type="button" data-act="nextx" class="${C.btnP} px-4 py-2 shrink-0 gap-1"><span class="font-label text-label-lg">Next</span>${ms('arrow_forward', 'text-[18px]')}</button>` : `<button type="button" data-act="finish" class="inline-flex items-center justify-center gap-1 min-h-[44px] px-4 py-2 rounded-full bg-light-secondary text-light-on-secondary shrink-0">${ms('flag', 'text-[18px]')}<span class="font-label text-label-lg">Finish</span></button>`}`);
-  player = mountPlayer($('#gp'), c, { maxH: 46, start: c.start, end: c.end, loop: true, autoplay: !g.paused, muted: true });
+  player = mountPlayer($('#gp'), c, { maxH: 46, start: c.start, end: c.end, loop: true, autoplay: !g.paused, muted: false });
   tickRest();
 }
 function tickRest() {
@@ -820,7 +845,7 @@ function backupSheet() {
     <p class="font-body text-body-md text-light-on-surface-variant">Export a backup to move them to another phone or keep them safe (save it to Google Drive).${nf ? ` ${nf} attached video file${nf > 1 ? 's are' : ' is'} not included — re-attach on the new device.` : ''}</p>
     <button type="button" data-act="export" class="${C.btnP}">${ms('download', 'text-[18px]')}<span class="font-label text-label-lg">Export backup (.json)</span></button>
     <button type="button" data-act="import" class="${C.btnS}">${ms('upload', 'text-[18px]')}<span class="font-label text-label-lg">Restore from backup</span></button>
-    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p>`);
+    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p><p class="${C.sub} text-center">ClipForm version 12</p>`);
   renderSyncBox();
 }
 
@@ -875,6 +900,7 @@ document.addEventListener('click', async e => {
   if (a === 'backup') return backupSheet();
   if (a === 'signin') return Sync.signIn();
   if (a === 'signout') return Sync.signOut();
+  if (a === 'syncnow') { if (!Sync.live) return toast('Sign in first'); for (const c of COLS) Sync.last[c] = {}; Sync.lastSet = ''; await Sync.push(); renderSyncBox(); return toast(Sync.state === 'on' ? 'Everything on this device is synced' : 'Sync failed — check your connection'); }
   if (a === 'export') { const blob = new Blob([JSON.stringify({ app: 'ClipForm', v: 1, at: new Date().toISOString(), clips: S.clips, routines: S.routines, logs: S.logs, parts: S.parts, partList: S.partList, alias: S.alias }, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = `clipform-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); return toast('Backup downloaded'); }
   if (a === 'import') return $('#importFile').click();
 });
@@ -994,7 +1020,7 @@ const Sync = window.__cfSync = {
       }
       const st = settingsOf(), sj = JSON.stringify(st);
       if (sj !== this.lastSet) { batch.set(this.home(), { settings: st, updated: Date.now() }, { merge: true }); n++; this.lastSet = sj; }
-      await flush();
+      await flush(); this.lastPush = Date.now();
       if (this.state !== 'on') { this.state = 'on'; }
     } catch (e) { this.state = 'error'; toast('Couldn’t sync: ' + (e.code || e.message)); }
   }
@@ -1006,7 +1032,9 @@ function renderSyncBox() {
   const u = Sync.user;
   b.innerHTML = !Sync.cfg ? `<p class="font-body text-body-md text-light-on-surface-variant">Sync isn’t switched on for this app yet.</p>`
     : u ? `<div class="flex items-center gap-gutter-md">${u.photoURL ? `<img src="${esc(u.photoURL)}" alt="" class="w-10 h-10 rounded-full">` : ms('account_circle', 'text-[40px]')}<div class="flex-1 min-w-0"><p class="font-title text-title-md truncate">${esc(u.displayName || 'Signed in')}</p><p class="${C.sub} truncate">${esc(u.email || '')}</p></div><span class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container shrink-0">${ms(syncIcon(), 'text-[14px]')}<span class="font-label text-label-sm">${Sync.state === 'on' ? 'Synced' : Sync.state === 'error' ? 'Error' : 'Syncing…'}</span></span></div>
+      <p class="${C.sub}">This device: ${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} workouts${Sync.lastPush ? ' · last synced ' + new Date(Sync.lastPush).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}</p>
       <p class="font-body text-body-sm text-light-on-surface-variant">Sign in with the same Google account on your phone and desktop — clips, routines, workouts and body parts stay the same on both.</p>
+      <button type="button" data-act="syncnow" class="${C.btnS}">${ms('sync', 'text-[18px]')}<span class="font-label text-label-lg">Sync now</span></button>
       <button type="button" data-act="signout" class="${C.btnS}"><span class="font-label text-label-lg">Sign out</span></button>`
     : `<p class="font-body text-body-md text-light-on-surface-variant">Sign in with Google on each device to keep your phone and desktop in sync automatically.</p><button type="button" data-act="signin" class="${C.btnP}">${ms('login', 'text-[18px]')}<span class="font-label text-label-lg">Sign in with Google</span></button>`;
 }
