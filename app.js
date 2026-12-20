@@ -845,7 +845,7 @@ function backupSheet() {
     <p class="font-body text-body-md text-light-on-surface-variant">Export a backup to move them to another phone or keep them safe (save it to Google Drive).${nf ? ` ${nf} attached video file${nf > 1 ? 's are' : ' is'} not included — re-attach on the new device.` : ''}</p>
     <button type="button" data-act="export" class="${C.btnP}">${ms('download', 'text-[18px]')}<span class="font-label text-label-lg">Export backup (.json)</span></button>
     <button type="button" data-act="import" class="${C.btnS}">${ms('upload', 'text-[18px]')}<span class="font-label text-label-lg">Restore from backup</span></button>
-    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p><p class="${C.sub} text-center">ClipForm version 12</p>`);
+    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p><p class="${C.sub} text-center">ClipForm version 14</p>`);
   renderSyncBox();
 }
 
