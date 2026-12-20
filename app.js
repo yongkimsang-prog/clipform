@@ -87,8 +87,18 @@ function parseLink(raw) {
 function fbId(u) { const m = String(u).match(/\/(?:reel|reels|videos|watch\/live|v)\/(\d{6,})/) || String(u).match(/[?&](?:v|video_id)=(\d{6,})/) || String(u).match(/\/videos\/[^/?#]+\/(\d{6,})/); return m ? m[1] : ''; }
 const fbHref = id => 'https://www.facebook.com/watch/?v=' + id;
 /* Facebook "Share → Copy link" gives facebook.com/share/r/… or fb.watch/…; follow it to the real video id */
+const fbCache = {};
+function deepDecode(t) { for (let i = 0; i < 3; i++) { try { const n = decodeURIComponent(t); if (n === t) break; t = n; } catch (e) { break; } } return t.replace(/\\\//g, '/'); }
 async function resolveFb(u) {
-  try { const j = await getJSON('https://api.microlink.io/?url=' + encodeURIComponent(u)); const d = (j && j.data) || {}; return fbId(d.url || '') || fbId((d.video && d.video.url) || ''); } catch (e) { return ''; }
+  if (fbCache[u]) return fbCache[u];
+  const out = { id: '', mp4: '' };
+  try {
+    const j = await getJSON('https://api.microlink.io/?video=true&url=' + encodeURIComponent(u));
+    const d = (j && j.data) || {}, all = deepDecode(JSON.stringify(j));
+    out.id = fbId(d.url || '') || fbId(all) || ((all.match(/(?:video_id|videoId|v)["=:\s]+"?(\d{10,})/) || [])[1] || '');
+    const v = d.video && d.video.url; if (safeUrl(v) && /\.mp4|fbcdn|video/i.test(v)) out.mp4 = v;
+  } catch (e) {}
+  return (fbCache[u] = out);
 }
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
 /* Fill in id / title / thumbnail using the platforms' public oEmbed endpoints. */
@@ -194,10 +204,21 @@ function mountPlayer(box, c, opts = {}) {
     const play = id => frame(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbHref(id))}&show_text=false&autoplay=${opts.autoplay ? 'true' : 'false'}&mute=0`);
     if (c.vid && /^\d+$/.test(c.vid)) { play(c.vid); return api; }
     fallback('Opening Facebook link…');
-    resolveFb(c.url).then(id => {
+    resolveFb(c.url).then(({ id, mp4 }) => {
       if (dead) return;
+      if (!id && mp4) {
+        /* play Facebook's own video file inside the app (supports start/end looping) */
+        wrap.innerHTML = ''; if (isPortrait(c)) portrait(); else wrap.style.aspectRatio = '16/9';
+        const v = document.createElement('video'); v.src = mp4; v.playsInline = true; v.controls = true; v.autoplay = !!opts.autoplay; v.muted = !!opts.muted; v.className = 'absolute inset-0 w-full h-full object-contain bg-black';
+        v.onloadedmetadata = () => { d = v.duration; if (v.videoWidth < v.videoHeight) portrait(); v.currentTime = st; opts.onReady && opts.onReady(d); };
+        v.ontimeupdate = () => tick(v.currentTime, v.duration); v.onended = () => { if (loop) { v.currentTime = st; v.play(); } };
+        v.onerror = () => fallback('Facebook blocked this video from playing outside its app. Attach a screen recording of it in Edit instead.');
+        wrap.appendChild(v);
+        Object.assign(api, { canSeek: true, seek: x => { v.currentTime = x; }, play: () => v.play().catch(() => {}), pause: () => v.pause(), rate: r => v.playbackRate = r, destroy() { dead = true; v.pause(); v.removeAttribute('src'); } });
+        return;
+      }
       if (id) { const s0 = getClip(c.id); if (s0) { s0.vid = id; save(); } if (draft && draft.id === c.id) draft.vid = id; c.vid = id; wrap.innerHTML = ''; if (isPortrait(c)) portrait(); else wrap.style.aspectRatio = '16/9'; play(id); }
-      else fallback('This Facebook short link can’t play in-app. Open it in your browser, copy the address it lands on (facebook.com/reel/… or /videos/…), and paste that here. Private or group videos can’t play outside Facebook — attach a screen recording instead.');
+      else fallback('Couldn’t open this Facebook short link. Tap “Open original in Facebook”, copy the address it lands on (facebook.com/reel/… or /videos/…), then paste it in Edit clip. Private or group videos can’t play outside Facebook — attach a screen recording instead.');
     });
     return api;
   }
