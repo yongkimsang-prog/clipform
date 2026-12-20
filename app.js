@@ -79,9 +79,15 @@ function parseLink(raw) {
   if (/tiktok\.com/i.test(url)) { o.platform = 'tiktok'; r = url.match(/\/(?:video|photo)\/(\d{8,})/) || url.match(/player\/v1\/(\d{8,})/) || url.match(/[?&]item_id=(\d{8,})/); if (r) o.vid = r[1]; }
   else if (/youtube\.com|youtu\.be/i.test(url)) { o.platform = 'youtube'; r = url.match(/(?:v=|youtu\.be\/|shorts\/|embed\/|live\/)([\w-]{11})/); if (r) o.vid = r[1]; const t = url.match(/[?&]t=(\d+)/); if (t) o.t = +t[1]; }
   else if (/instagram\.com|instagr\.am/i.test(url)) { o.platform = 'instagram'; r = url.match(/\/(p|reel|reels|tv)\/([\w-]+)/); if (r) o.vid = (r[1] === 'reels' ? 'reel' : r[1]) + '/' + r[2]; }
-  else if (/facebook\.com|fb\.watch|fb\.com/i.test(url)) { o.platform = 'facebook'; o.vid = url; }
+  else if (/facebook\.com|fb\.watch|fb\.com/i.test(url)) { o.platform = 'facebook'; o.vid = fbId(url); }
   else if (/xiaohongshu\.com|xhslink\.com|rednote/i.test(url)) { o.platform = 'red'; }
   return o;
+}
+function fbId(u) { const m = String(u).match(/\/(?:reel|reels|videos|watch\/live|v)\/(\d{6,})/) || String(u).match(/[?&](?:v|video_id)=(\d{6,})/) || String(u).match(/\/videos\/[^/?#]+\/(\d{6,})/); return m ? m[1] : ''; }
+const fbHref = id => 'https://www.facebook.com/watch/?v=' + id;
+/* Facebook "Share → Copy link" gives facebook.com/share/r/… or fb.watch/…; follow it to the real video id */
+async function resolveFb(u) {
+  try { const j = await getJSON('https://api.microlink.io/?url=' + encodeURIComponent(u)); const d = (j && j.data) || {}; return fbId(d.url || '') || fbId((d.video && d.video.url) || ''); } catch (e) { return ''; }
 }
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
 /* Fill in id / title / thumbnail using the platforms' public oEmbed endpoints. */
@@ -115,7 +121,7 @@ function loadYT() {
   });
   return ytReady;
 }
-const isPortrait = c => ['tiktok', 'instagram'].includes(c.platform) || (c.platform === 'youtube' && /shorts\//.test(c.url)) || (c.platform === 'facebook' && /reel|\/r\//.test(c.url));
+const isPortrait = c => ['tiktok', 'instagram'].includes(c.platform) || (c.platform === 'youtube' && /shorts\//.test(c.url)) || (c.platform === 'facebook' && /reel|\/share\/r\//.test(c.url));
 
 /* Mounts a player for clip `c` into `box`. opts: {loop, start, end, onTime(t,dur), onReady(dur)}
    Returns {seek, play, pause, time(), dur(), canSeek, destroy, setLoop, setRange} */
@@ -183,7 +189,17 @@ function mountPlayer(box, c, opts = {}) {
   }
   if (c.platform === 'tiktok') { fallback('Couldn’t read this TikTok short link. In TikTok, open the video → Share → Copy link, or paste the full tiktok.com/@user/video/… link.'); return api; }
   if (c.platform === 'instagram' && c.vid) { frame(`https://www.instagram.com/${c.vid}/embed/`); return api; }
-  if (c.platform === 'facebook') { frame(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(c.url)}&show_text=false&autoplay=${opts.autoplay ? 'true' : 'false'}&mute=0`); return api; }
+  if (c.platform === 'facebook') {
+    const play = id => frame(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbHref(id))}&show_text=false&autoplay=${opts.autoplay ? 'true' : 'false'}&mute=0`);
+    if (c.vid && /^\d+$/.test(c.vid)) { play(c.vid); return api; }
+    fallback('Opening Facebook link…');
+    resolveFb(c.url).then(id => {
+      if (dead) return;
+      if (id) { const s0 = getClip(c.id); if (s0) { s0.vid = id; save(); } if (draft && draft.id === c.id) draft.vid = id; c.vid = id; wrap.innerHTML = ''; if (isPortrait(c)) portrait(); else wrap.style.aspectRatio = '16/9'; play(id); }
+      else fallback('This Facebook short link can’t play in-app. Open it in your browser, copy the address it lands on (facebook.com/reel/… or /videos/…), and paste that here. Private or group videos can’t play outside Facebook — attach a screen recording instead.');
+    });
+    return api;
+  }
   if (c.platform === 'red') { fallback('RedNote doesn’t allow its videos to play inside other apps. Save the video (or screen-record it) and attach it in Edit — it will then play and loop here.'); return api; }
   fallback('This link can’t be played in-app. Attach the video file in Edit to watch it here.');
   return api;
@@ -229,7 +245,7 @@ function ensureCover(c) {
 function previewSrc(c) {
   if (c.platform === 'tiktok' && c.vid) return `https://www.tiktok.com/player/v1/${encodeURIComponent(c.vid)}?controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&loop=0&autoplay=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0`;
   if (c.platform === 'instagram' && c.vid) return `https://www.instagram.com/${c.vid}/embed/`;
-  if (c.platform === 'facebook' && safeUrl(c.url)) return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(c.url)}&show_text=false&autoplay=false`;
+  if (c.platform === 'facebook' && /^\d+$/.test(c.vid || '')) return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbHref(c.vid))}&show_text=false&autoplay=false`;
   return '';
 }
 /* big card picture: saved image, else live paused preview (lazy), else body-part placeholder */
