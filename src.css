@@ -1,0 +1,5 @@
+@tailwind base;@tailwind components;@tailwind utilities;
+@layer utilities{.no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{scrollbar-width:none}}
+.material-symbols-outlined{display:inline-block;width:1em;height:1em;line-height:1!important;box-sizing:content-box;overflow:hidden;white-space:nowrap;direction:ltr;vertical-align:middle;font-variation-settings:"FILL" 0}
+html{-webkit-tap-highlight-color:transparent}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

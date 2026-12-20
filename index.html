@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>ClipForm</title>
+  <meta name="description" content="Save workout clips from TikTok, Instagram, Facebook, YouTube and RedNote by body part, play the trimmed section in-app, and track your routines.">
+  <meta name="theme-color" content="#FFF8F5">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="ClipForm">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&family=Instrument+Sans:wght@400;600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased">
+  <div id="app" class="min-h-screen max-w-[430px] mx-auto bg-light-surface flex flex-col pb-28">
+    <header id="hdr" class="sticky top-0 z-20 bg-light-surface border-b border-light-outline-variant px-page-margin py-gutter-md flex items-center justify-between gap-gutter-sm" style="padding-top:max(12px,env(safe-area-inset-top))"></header>
+    <main id="view" class="flex-1 px-page-margin pt-gutter-lg flex flex-col gap-gutter-xl"></main>
+    <div id="foot"></div>
+  </div>
+  <div id="sheet" class="fixed inset-0 z-50 hidden items-end justify-center bg-black/50"></div>
+  <div id="toast" role="status" class="fixed left-1/2 -translate-x-1/2 bottom-28 z-[60] px-4 py-2 rounded-full bg-light-inverse-surface text-light-inverse-on-surface font-label text-label-lg opacity-0 pointer-events-none transition-opacity duration-surface-enter"></div>
+  <input id="importFile" type="file" accept="application/json" hidden>
+  <script src="app.js"></script>
+</body>
+</html>
