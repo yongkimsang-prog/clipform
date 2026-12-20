@@ -162,16 +162,6 @@ function soundOn(v, wrap) {
     wrap.appendChild(b);
   });
 }
-let fbReady = null;
-function loadFB() {
-  if (fbReady) return fbReady;
-  fbReady = new Promise((res, rej) => {
-    if (window.FB && window.FB.XFBML) return res(window.FB);
-    window.fbAsyncInit = () => { try { FB.init({ xfbml: false, version: 'v19.0' }); res(FB); } catch (e) { rej(e); } };
-    const s = document.createElement('script'); s.src = 'https://connect.facebook.net/en_US/sdk.js'; s.async = true; s.crossOrigin = 'anonymous'; s.onerror = () => { fbReady = null; rej(); }; document.head.appendChild(s);
-  });
-  return fbReady;
-}
 function mountPlayer(box, c, opts = {}) {
   let st = +opts.start || 0, en = +opts.end || 0, loop = opts.loop !== false, t = 0, d = 0, dead = false;
   const api = { canSeek: false, time: () => t, dur: () => d, seek() {}, play() {}, pause() {}, rate() {}, destroy() { dead = true; }, setLoop(v) { loop = v; }, setRange(a, b) { st = +a || 0; en = +b || 0; } };
@@ -247,31 +237,7 @@ function mountPlayer(box, c, opts = {}) {
   if (c.platform === 'tiktok') { fallback('Couldn’t read this TikTok short link. In TikTok, open the video → Share → Copy link, or paste the full tiktok.com/@user/video/… link.'); return api; }
   if (c.platform === 'instagram' && c.vid) { frame(`https://www.instagram.com/${c.vid}/embed/`); return api; }
   if (c.platform === 'facebook') {
-    const plain = id => frame(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbHref(id))}&show_text=false&autoplay=${opts.autoplay ? 'true' : 'false'}&mute=0`);
-    /* Facebook's video player kit: lets us switch sound on, jump to the start mark and loop the section */
-    const play = id => {
-      const host = document.createElement('div'); host.className = 'absolute inset-0 flex items-center justify-center overflow-hidden';
-      const vid = 'fbv' + uid(); host.innerHTML = `<div id="${vid}" class="fb-video" data-href="${esc(fbHref(id))}" data-width="auto" data-show-text="false" data-allowfullscreen="true" data-autoplay="${opts.autoplay ? 'true' : 'false'}" data-lazy="false"></div>`;
-      wrap.appendChild(host);
-      let done = false, poll;
-      const giveUp = setTimeout(() => { if (!done && !dead) { host.remove(); plain(id); } }, 9000);
-      loadFB().then(FB => {
-        if (dead) return;
-        const sub = msg => {
-          if (msg.type !== 'video' || msg.id !== vid || done) return;
-          done = true; clearTimeout(giveUp); const pl = msg.instance;
-          const ifr = host.querySelector('iframe'); if (ifr) { ifr.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; picture-in-picture'); ifr.style.maxWidth = '100%'; }
-          try { if (!opts.muted) { pl.unmute(); pl.setVolume(1); } if (st) pl.seek(st); if (opts.autoplay) pl.play(); } catch (e) {}
-          poll = setInterval(() => { if (dead) return clearInterval(poll); try { tick(pl.getCurrentPosition(), pl.getDuration()); } catch (e) {} }, 300);
-          pl.subscribe && pl.subscribe('finishedPlaying', () => { if (loop) { pl.seek(st); pl.play(); } });
-          Object.assign(api, { canSeek: true, time: () => { try { return pl.getCurrentPosition(); } catch (e) { return t; } }, seek: x => pl.seek(x), play: () => { pl.unmute(); pl.play(); }, pause: () => pl.pause(), destroy() { dead = true; clearInterval(poll); } });
-          opts.onReady && opts.onReady(pl.getDuration ? pl.getDuration() : 0);
-        };
-        FB.Event.subscribe('xfbml.ready', sub);
-        FB.XFBML.parse(host);
-      }).catch(() => { if (!done) { clearTimeout(giveUp); host.remove(); plain(id); } });
-      const prevDestroy = api.destroy; api.destroy = () => { dead = true; clearInterval(poll); clearTimeout(giveUp); prevDestroy && prevDestroy(); };
-    };
+    const play = id => frame(`https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(fbHref(id))}&show_text=false&autoplay=${opts.autoplay ? 'true' : 'false'}&mute=0`);
     if (c.vid && /^\d+$/.test(c.vid)) { play(c.vid); return api; }
     fallback('Opening Facebook link…');
     resolveFb(c.url).then(({ id, mp4 }) => {
@@ -879,7 +845,7 @@ function backupSheet() {
     <p class="font-body text-body-md text-light-on-surface-variant">Export a backup to move them to another phone or keep them safe (save it to Google Drive).${nf ? ` ${nf} attached video file${nf > 1 ? 's are' : ' is'} not included — re-attach on the new device.` : ''}</p>
     <button type="button" data-act="export" class="${C.btnP}">${ms('download', 'text-[18px]')}<span class="font-label text-label-lg">Export backup (.json)</span></button>
     <button type="button" data-act="import" class="${C.btnS}">${ms('upload', 'text-[18px]')}<span class="font-label text-label-lg">Restore from backup</span></button>
-    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p><p class="${C.sub} text-center">ClipForm version 13</p>`);
+    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p><p class="${C.sub} text-center">ClipForm version 12</p>`);
   renderSyncBox();
 }
 
