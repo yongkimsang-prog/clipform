@@ -59,7 +59,7 @@ S.clips = S.clips || []; S.routines = S.routines || []; S.logs = S.logs || []; S
 if (!S.partList) S.partList = [...PARTS, ...S.parts.filter(p => !PARTS.includes(p))];
 const base = p => S.alias[p] || p;
 const allParts = () => { const extra = S.clips.map(c => c.part).filter(p => p && !S.partList.includes(p)); return [...S.partList, ...new Set(extra)]; };
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ clips: S.clips, routines: S.routines, logs: S.logs, rest: S.rest, parts: S.parts, partList: S.partList, alias: S.alias, gym: S.gym || null })); } catch (e) { toast('Storage full — export a backup'); } }
+function save() { if (window.__cfSync) window.__cfSync.schedule(); try { localStorage.setItem(KEY, JSON.stringify({ clips: S.clips, routines: S.routines, logs: S.logs, rest: S.rest, parts: S.parts, partList: S.partList, alias: S.alias, gym: S.gym || null })); } catch (e) { toast('Storage full — export a backup'); } }
 const getClip = id => S.clips.find(c => c.id === id);
 
 /* video files (for RedNote / screen recordings) live in IndexedDB */
@@ -367,7 +367,7 @@ const R = { hdr: () => $('#hdr'), view: () => $('#view'), foot: () => $('#foot')
 
 /* ================= LIBRARY ================= */
 function viewLibrary() {
-  R.hdr().innerHTML = headerBrand(`<button type="button" data-act="search" aria-label="Search saved clips" class="${C.icon}">${ms(ui.searching ? 'close' : 'search', 'text-[20px]')}</button>`);
+  R.hdr().innerHTML = headerBrand(`${Sync.cfg ? `<button type="button" data-act="backup" aria-label="Sync" class="${C.icon} ${Sync.state === 'on' ? 'text-light-secondary' : ''}">${ms(syncIcon(), 'text-[20px]')}</button>` : ''}<button type="button" data-act="search" aria-label="Search saved clips" class="${C.icon}">${ms(ui.searching ? 'close' : 'search', 'text-[20px]')}</button>`);
   const nr = nextRoutine();
   let banner = '';
   if (S.gym) {
@@ -396,6 +396,7 @@ function viewLibrary() {
       </form>
       <p class="font-body text-body-sm text-light-on-surface-variant">TikTok, Instagram, Facebook, YouTube &amp; RedNote</p>
     </section>
+    ${Sync.cfg && Sync.state === 'signedout' ? `<section class="rounded-lg bg-light-secondary-container/40 border border-light-outline-variant p-gutter-md flex items-center gap-gutter-md">${ms('devices', 'text-[24px] text-light-secondary')}<p class="flex-1 font-body text-body-md">Sync this device with your phone/desktop</p><button type="button" data-act="signin" class="${C.btnP} px-4 py-2 shrink-0"><span class="font-label text-label-lg">Sign in</span></button></section>` : ''}
     ${banner}
     <section aria-label="Saved exercise clips by body part" class="flex flex-col gap-gutter-lg">
       <div class="flex items-center justify-between"><h2 class="${C.h1}">Saved Clips</h2><span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">${list.length} ${list.length === 1 ? 'clip' : 'clips'}</span></div>
@@ -769,7 +770,7 @@ function finishGym() {
 
 /* ================= PROGRESS ================= */
 function viewProgress() {
-  R.hdr().innerHTML = headerBrand(`<button type="button" data-act="backup" aria-label="Backup and restore" class="${C.icon}">${ms('cloud_sync', 'text-[20px]')}</button>`);
+  R.hdr().innerHTML = headerBrand(`<button type="button" data-act="backup" aria-label="Sync and backup" class="${C.icon}">${ms(syncIcon(), 'text-[20px]')}</button>`);
   const now = new Date(), mk = ymd(now).slice(0, 7), L = [...S.logs].sort((a, b) => b.ts - a.ts);
   const month = L.filter(l => l.date.startsWith(mk));
   const thisW = weekLogs(), lastW = weekLogs(1);
@@ -813,11 +814,14 @@ function viewProgress() {
 }
 function backupSheet() {
   const nf = S.clips.filter(c => c.hasFile).length;
-  openSheet(`<div class="flex items-center justify-between"><h2 class="${C.hl}">Backup &amp; restore</h2><button type="button" data-close aria-label="Close" class="${C.icon}">${ms('close', 'text-[20px]')}</button></div>
-    <p class="font-body text-body-md text-light-on-surface-variant">Your clips, routines and logs are saved on this device. Export a backup to move them to another phone or keep them safe (save it to Google Drive).${nf ? ` ${nf} attached video file${nf > 1 ? 's are' : ' is'} not included — re-attach on the new device.` : ''}</p>
+  openSheet(`<div class="flex items-center justify-between"><h2 class="${C.hl}">Sync &amp; backup</h2><button type="button" data-close aria-label="Close" class="${C.icon}">${ms('close', 'text-[20px]')}</button></div>
+    <section class="${C.card} p-gutter-lg flex flex-col gap-gutter-md"><h3 class="font-title text-title-md">Sync across devices</h3><div id="syncBox" class="flex flex-col gap-gutter-md"></div></section>
+    <h3 class="font-title text-title-md">Backup file</h3>
+    <p class="font-body text-body-md text-light-on-surface-variant">Export a backup to move them to another phone or keep them safe (save it to Google Drive).${nf ? ` ${nf} attached video file${nf > 1 ? 's are' : ' is'} not included — re-attach on the new device.` : ''}</p>
     <button type="button" data-act="export" class="${C.btnP}">${ms('download', 'text-[18px]')}<span class="font-label text-label-lg">Export backup (.json)</span></button>
     <button type="button" data-act="import" class="${C.btnS}">${ms('upload', 'text-[18px]')}<span class="font-label text-label-lg">Restore from backup</span></button>
-    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions</p>`);
+    <p class="${C.sub}">${S.clips.length} clips · ${S.routines.length} routines · ${S.logs.length} sessions${nf ? ` · Attached video files stay on the device they were added on.` : ''}</p>`);
+  renderSyncBox();
 }
 
 /* ================= events ================= */
@@ -869,6 +873,8 @@ document.addEventListener('click', async e => {
   if (a === 'finish') return finishGym();
   if (a === 'discard') { if (!confirm('Discard this workout? Logged sets will be lost.')) return; S.gym = null; restEnd = 0; save(); return go('#routines'); }
   if (a === 'backup') return backupSheet();
+  if (a === 'signin') return Sync.signIn();
+  if (a === 'signout') return Sync.signOut();
   if (a === 'export') { const blob = new Blob([JSON.stringify({ app: 'ClipForm', v: 1, at: new Date().toISOString(), clips: S.clips, routines: S.routines, logs: S.logs, parts: S.parts, partList: S.partList, alias: S.alias }, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = `clipform-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); return toast('Backup downloaded'); }
   if (a === 'import') return $('#importFile').click();
 });
@@ -899,6 +905,112 @@ $('#importFile').onchange = async e => {
 addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 function delClip(id) { S.clips = S.clips.filter(c => c.id !== id); S.routines.forEach(r => r.items = r.items.filter(i => i.clipId !== id)); IDB.del(id).catch(() => {}); save(); }
 
+/* ================= cloud sync (Firebase: Google sign-in + Firestore) ================= */
+const COLS = ['clips', 'routines', 'logs'];
+const clean = x => JSON.parse(JSON.stringify(x));
+const settingsOf = () => clean({ partList: S.partList, alias: S.alias, parts: S.parts, rest: S.rest });
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+function refreshView() {
+  if ($('#sheet').classList.contains('flex')) { if ($('#syncBox')) renderSyncBox(); return; }
+  const v = (location.hash || '#library').slice(1).split('/')[0];
+  if (v === '' || v === 'library') viewLibrary(); else if (v === 'routines') viewRoutines(); else if (v === 'progress') viewProgress();
+}
+const Sync = window.__cfSync = {
+  cfg: window.CLIPFORM_FIREBASE && window.CLIPFORM_FIREBASE.apiKey ? window.CLIPFORM_FIREBASE : null,
+  user: null, db: null, auth: null, live: false, unsubs: [], last: { clips: {}, routines: {}, logs: {} }, lastSet: '', timer: null, quiet: false, state: 'off',
+  async init() {
+    if (!this.cfg) return;
+    try {
+      const v = 'https://www.gstatic.com/firebasejs/10.12.2/';
+      await loadScript(v + 'firebase-app-compat.js');
+      await Promise.all([loadScript(v + 'firebase-auth-compat.js'), loadScript(v + 'firebase-firestore-compat.js')]);
+      firebase.initializeApp(this.cfg);
+      this.auth = firebase.auth(); this.db = firebase.firestore();
+      try { await this.db.enablePersistence({ synchronizeTabs: true }); } catch (e) {}
+      this.auth.getRedirectResult().catch(e => toast(e.message || 'Sign-in failed'));
+      this.auth.onAuthStateChanged(u => this.onUser(u));
+    } catch (e) { this.state = 'error'; refreshView(); }
+  },
+  signIn() {
+    if (!this.auth) return toast(this.cfg ? 'Sync is still loading — try again in a moment' : 'Sync isn’t set up yet');
+    const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' });
+    return this.auth.signInWithPopup(p).catch(e => {
+      if (e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code || '')) return this.auth.signInWithRedirect(p);
+      if (e && e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') toast(e.message || 'Sign-in failed');
+    });
+  },
+  signOut() { if (this.auth && confirm('Sign out? Your clips stay on this device; changes stop syncing until you sign in again.')) this.auth.signOut(); },
+  col(c) { return this.db.collection('users').doc(this.user.uid).collection(c); },
+  home() { return this.db.collection('users').doc(this.user.uid); },
+  async onUser(u) {
+    this.unsubs.forEach(f => f()); this.unsubs = []; this.live = false; this.user = u;
+    this.state = u ? 'syncing' : 'signedout'; refreshView();
+    if (!u) return;
+    try {
+      const [snaps, home] = await Promise.all([Promise.all(COLS.map(c => this.col(c).get())), this.home().get()]);
+      const firstHere = !LS2.get('cf_merged_' + u.uid);
+      COLS.forEach((c, i) => {
+        const cloud = snaps[i].docs.map(d => d.data());
+        if (firstHere) { const ids = new Set(cloud.map(x => x.id)); S[c] = [...cloud, ...S[c].filter(x => !ids.has(x.id))]; }
+        else S[c] = cloud;
+        this.last[c] = {}; cloud.forEach(x => this.last[c][x.id] = JSON.stringify(x));
+      });
+      const cs = home.exists && home.data().settings;
+      if (cs) {
+        if (firstHere) { S.partList = [...new Set([...(cs.partList || []), ...S.partList])]; S.alias = Object.assign({}, S.alias, cs.alias || {}); S.parts = [...new Set([...(cs.parts || []), ...S.parts])]; }
+        else { S.partList = cs.partList || S.partList; S.alias = cs.alias || {}; S.parts = cs.parts || []; S.rest = cs.rest || S.rest; }
+        this.lastSet = JSON.stringify(cs);
+      }
+      LS2.set('cf_merged_' + u.uid, 1);
+      this.live = true; this.quiet = true; save(); this.quiet = false;
+      await this.push();
+      COLS.forEach(c => this.unsubs.push(this.col(c).onSnapshot(sn => {
+        if (sn.metadata.hasPendingWrites) return;
+        S[c] = sn.docs.map(d => d.data()); this.last[c] = {}; S[c].forEach(x => this.last[c][x.id] = JSON.stringify(x));
+        this.quiet = true; save(); this.quiet = false; refreshView();
+      }, () => { this.state = 'error'; refreshView(); })));
+      this.unsubs.push(this.home().onSnapshot(d => {
+        if (d.metadata.hasPendingWrites || !d.exists || !d.data().settings) return;
+        const cs2 = d.data().settings, js = JSON.stringify(cs2); if (js === this.lastSet) return;
+        this.lastSet = js; S.partList = cs2.partList || S.partList; S.alias = cs2.alias || {}; S.parts = cs2.parts || []; S.rest = cs2.rest || S.rest;
+        this.quiet = true; save(); this.quiet = false; refreshView();
+      }));
+      this.state = 'on'; refreshView();
+    } catch (e) { this.state = 'error'; refreshView(); toast('Sync error: ' + (e.code || e.message || 'unknown')); }
+  },
+  schedule() { if (!this.live || this.quiet) return; clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 400); },
+  async push() {
+    if (!this.live) return;
+    try {
+      let batch = this.db.batch(), n = 0; const flush = async () => { if (n) { await batch.commit(); batch = this.db.batch(); n = 0; } };
+      for (const c of COLS) {
+        const now = {};
+        for (const x of S[c]) {
+          const o = clean(x); const js = JSON.stringify(o); now[x.id] = js;
+          if (this.last[c][x.id] !== js) { batch.set(this.col(c).doc(x.id), o); if (++n >= 400) await flush(); }
+        }
+        for (const id of Object.keys(this.last[c])) if (!(id in now)) { batch.delete(this.col(c).doc(id)); if (++n >= 400) await flush(); }
+        this.last[c] = now;
+      }
+      const st = settingsOf(), sj = JSON.stringify(st);
+      if (sj !== this.lastSet) { batch.set(this.home(), { settings: st, updated: Date.now() }, { merge: true }); n++; this.lastSet = sj; }
+      await flush();
+      if (this.state !== 'on') { this.state = 'on'; }
+    } catch (e) { this.state = 'error'; toast('Couldn’t sync: ' + (e.code || e.message)); }
+  }
+};
+const LS2 = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+function syncIcon() { return !Sync.cfg ? 'cloud_off' : Sync.state === 'on' ? 'cloud_done' : Sync.state === 'syncing' ? 'cloud_sync' : Sync.state === 'error' ? 'cloud_alert' : 'cloud_off'; }
+function renderSyncBox() {
+  const b = $('#syncBox'); if (!b) return;
+  const u = Sync.user;
+  b.innerHTML = !Sync.cfg ? `<p class="font-body text-body-md text-light-on-surface-variant">Sync isn’t switched on for this app yet.</p>`
+    : u ? `<div class="flex items-center gap-gutter-md">${u.photoURL ? `<img src="${esc(u.photoURL)}" alt="" class="w-10 h-10 rounded-full">` : ms('account_circle', 'text-[40px]')}<div class="flex-1 min-w-0"><p class="font-title text-title-md truncate">${esc(u.displayName || 'Signed in')}</p><p class="${C.sub} truncate">${esc(u.email || '')}</p></div><span class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container shrink-0">${ms(syncIcon(), 'text-[14px]')}<span class="font-label text-label-sm">${Sync.state === 'on' ? 'Synced' : Sync.state === 'error' ? 'Error' : 'Syncing…'}</span></span></div>
+      <p class="font-body text-body-sm text-light-on-surface-variant">Sign in with the same Google account on your phone and desktop — clips, routines, workouts and body parts stay the same on both.</p>
+      <button type="button" data-act="signout" class="${C.btnS}"><span class="font-label text-label-lg">Sign out</span></button>`
+    : `<p class="font-body text-body-md text-light-on-surface-variant">Sign in with Google on each device to keep your phone and desktop in sync automatically.</p><button type="button" data-act="signin" class="${C.btnP}">${ms('login', 'text-[18px]')}<span class="font-label text-label-lg">Sign in with Google</span></button>`;
+}
+
 /* ================= boot ================= */
 /* Android share-target: ClipForm receives ?url= / ?text= from the share sheet */
 const sp = new URLSearchParams(location.search);
@@ -911,4 +1023,5 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 if (S.gym && !location.hash) location.hash = '#gym';
 route();
+Sync.init();
 })();
