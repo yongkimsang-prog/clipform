@@ -55,8 +55,9 @@ function toast(t) { const e = $('#toast'); e.textContent = t; e.style.opacity = 
 /* ================= storage ================= */
 const KEY = 'clipform.v1';
 const S = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })();
-S.clips = S.clips || []; S.routines = S.routines || []; S.logs = S.logs || []; S.rest = S.rest || 90;
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ clips: S.clips, routines: S.routines, logs: S.logs, rest: S.rest, gym: S.gym || null })); } catch (e) { toast('Storage full — export a backup'); } }
+S.clips = S.clips || []; S.routines = S.routines || []; S.logs = S.logs || []; S.rest = S.rest || 90; S.parts = S.parts || [];
+const allParts = () => { const extra = S.clips.map(c => c.part).filter(p => p && !PARTS.includes(p) && !S.parts.includes(p)); return [...PARTS, ...S.parts, ...new Set(extra)]; };
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ clips: S.clips, routines: S.routines, logs: S.logs, rest: S.rest, parts: S.parts, gym: S.gym || null })); } catch (e) { toast('Storage full — export a backup'); } }
 const getClip = id => S.clips.find(c => c.id === id);
 
 /* video files (for RedNote / screen recordings) live in IndexedDB */
@@ -339,7 +340,7 @@ function viewLibrary() {
       <footer><button type="button" data-start="${r.id}" class="${C.btnP} w-full">${ms('play_arrow', 'text-[18px]')}<span class="font-label text-label-lg">Start ${esc(r.name)}</span></button></footer></article></section>`;
   }
   const counts = {}; S.clips.forEach(c => counts[c.part] = (counts[c.part] || 0) + 1);
-  const parts = PARTS.filter(p => counts[p]);
+  const parts = allParts().filter(p => counts[p]);
   if (ui.part !== 'all' && !counts[ui.part]) ui.part = 'all';
   const q = ui.q.toLowerCase();
   const list = S.clips.filter(c => (ui.part === 'all' || c.part === ui.part) && (!q || [c.title, c.part, c.notes, c.author, (PLAT[c.platform] || {}).name].join(' ').toLowerCase().includes(q))).sort((a, b) => b.created - a.created);
@@ -445,7 +446,7 @@ function viewAdd(prefill, editId) {
     </section>
     <section aria-label="Exercise classification" class="flex flex-col gap-gutter-lg">
       <label class="flex flex-col gap-1.5 w-full"><span class="${C.lab}">Exercise name</span><input id="fTitle" type="text" value="${esc(draft.title)}" placeholder="e.g. Incline Dumbbell Press" class="${C.input}"></label>
-      <div class="flex flex-col gap-gutter-sm"><span class="${C.lab}">Body part</span><div id="fParts" class="flex flex-wrap gap-gutter-sm" role="group" aria-label="Select body part">${PARTS.map(p => `<button type="button" data-fpart="${p}" aria-pressed="${draft.part === p}" class="${draft.part === p ? C.chipOn : C.chipOff}"><span class="font-label text-label-lg">${p}</span></button>`).join('')}</div></div>
+      <div class="flex flex-col gap-gutter-sm"><span class="${C.lab}">Body part</span><div id="fParts" class="flex flex-wrap gap-gutter-sm" role="group" aria-label="Select body part">${partChips()}</div></div>
       <label class="flex flex-col gap-1.5 w-full"><span class="${C.lab}">Form cues <span class="font-body text-body-sm text-light-on-surface-variant">(one per line)</span></span><textarea id="fNotes" rows="3" placeholder="Tuck elbows 45°&#10;Pause 1s at the stretch" class="${C.input}">${esc(draft.notes)}</textarea></label>
       <div class="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
         <span class="font-label text-label-sm text-light-on-surface-variant">Add to routine</span>
@@ -471,6 +472,11 @@ function viewAdd(prefill, editId) {
   else if (prefill) { url.value = prefill; linkChanged(prefill); }
   else { syncTrim(); updateMeta(); setTimeout(() => url.focus(), 50); }
 }
+function partChips() {
+  return allParts().map(p => { const own = S.parts.includes(p); return `<button type="button" data-fpart="${esc(p)}" aria-pressed="${draft.part === p}" class="${draft.part === p ? C.chipOn : C.chipOff}${own ? ' pr-2 gap-1' : ''}"><span class="font-label text-label-lg">${esc(p)}</span>${own ? `<span data-delpart="${esc(p)}" role="button" aria-label="Remove ${esc(p)}" class="w-6 h-6 -mr-1 rounded-full flex items-center justify-center opacity-70 hover:opacity-100">${ms('close', 'text-[16px]')}</span>` : ''}</button>`; }).join('')
+    + `<button type="button" data-act="addpart" class="inline-flex items-center justify-center gap-1 min-h-[36px] px-4 py-1.5 rounded-full border border-dashed border-light-primary text-light-primary shrink-0">${ms('add', 'text-[18px]')}<span class="font-label text-label-lg">Add body part</span></button>`;
+}
+function redrawParts() { const el = $('#fParts'); if (el) el.innerHTML = partChips(); syncTrim(); }
 function updateMeta() {
   const p = PLAT[draft.platform];
   const pill = $('#platPill'); if (pill) pill.innerHTML = p ? `${ms(p.icon, 'text-[14px]')}<span class="font-label text-label-sm">${p.name}</span>` : '';
@@ -770,7 +776,9 @@ document.addEventListener('click', async e => {
   if (d.part) { ui.part = d.part; return viewLibrary(); }
   if (d.start) return startGym(d.start);
   if (d.editr) return routineSheet(d.editr);
-  if (d.fpart) { draft.part = d.fpart; $$('[data-fpart]').forEach(x => { const on = x === b; x.setAttribute('aria-pressed', on); x.className = on ? C.chipOn : C.chipOff; }); return syncTrim(); }
+  const dp = e.target.closest('[data-delpart]');
+  if (dp) { const p = dp.dataset.delpart, n = S.clips.filter(c => c.part === p).length; if (n && !confirm(`${n} clip${n > 1 ? 's use' : ' uses'} “${p}”. Remove it from the list? Those clips keep their tag.`)) return; S.parts = S.parts.filter(x => x !== p); save(); if (draft && draft.part === p && !n) draft.part = 'Chest'; return redrawParts(); }
+  if (d.fpart) { draft.part = d.fpart; return redrawParts(); }
   if (d.rday != null) { syncR(); const i = +d.rday; rdraft.days = rdraft.days.includes(i) ? rdraft.days.filter(x => x !== i) : [...rdraft.days, i]; return drawRoutineSheet(S.routines.some(r => r.id === rdraft.id)); }
   if (d.rrm != null) { syncR(); rdraft.items.splice(+d.rrm, 1); return drawRoutineSheet(S.routines.some(r => r.id === rdraft.id)); }
   if (d.rup != null) { syncR(); const k = +d.rup; if (k > 0) [rdraft.items[k - 1], rdraft.items[k]] = [rdraft.items[k], rdraft.items[k - 1]]; return drawRoutineSheet(S.routines.some(r => r.id === rdraft.id)); }
@@ -784,6 +792,7 @@ document.addEventListener('click', async e => {
   if (a === 'setS' && player) { draft.start = Math.floor(player.time ? player.time() : player.lastT || 0); if (draft.end && draft.end <= draft.start) draft.end = 0; return syncTrim(); }
   if (a === 'setE' && player) { draft.end = Math.ceil(player.time ? player.time() : player.lastT || 0); if (draft.end <= draft.start) { draft.end = 0; toast('End must be after start'); } return syncTrim(); }
   if (a === 'saveclip') return saveClip();
+  if (a === 'addpart') { const n = (prompt('New body part (e.g. Forearms, Calves, Traps)') || '').trim().replace(/\s+/g, ' ').slice(0, 24); if (!n) return; const ex = allParts().find(p => p.toLowerCase() === n.toLowerCase()); const name = ex || n.charAt(0).toUpperCase() + n.slice(1); if (!ex) { S.parts.push(name); save(); } draft.part = name; redrawParts(); return toast(ex ? `${name} selected` : `${name} added`); }
   if (a === 'delclip') { if (!confirm('Delete this clip?')) return; delClip(draft.id); return go('#library'); }
   if (a === 'goadd') return go('#add');
   if (a === 'newroutine') return routineSheet();
@@ -797,7 +806,7 @@ document.addEventListener('click', async e => {
   if (a === 'finish') return finishGym();
   if (a === 'discard') { if (!confirm('Discard this workout? Logged sets will be lost.')) return; S.gym = null; restEnd = 0; save(); return go('#routines'); }
   if (a === 'backup') return backupSheet();
-  if (a === 'export') { const blob = new Blob([JSON.stringify({ app: 'ClipForm', v: 1, at: new Date().toISOString(), clips: S.clips, routines: S.routines, logs: S.logs }, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = `clipform-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); return toast('Backup downloaded'); }
+  if (a === 'export') { const blob = new Blob([JSON.stringify({ app: 'ClipForm', v: 1, at: new Date().toISOString(), clips: S.clips, routines: S.routines, logs: S.logs, parts: S.parts }, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = `clipform-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); return toast('Backup downloaded'); }
   if (a === 'import') return $('#importFile').click();
 });
 /* re-render gym panel without reloading the video */
@@ -820,7 +829,7 @@ $('#importFile').onchange = async e => {
   try {
     const j = JSON.parse(await f.text()); if (!j.clips) throw 0;
     const merge = (a, b) => { const m = new Map(a.map(x => [x.id, x])); b.forEach(x => m.set(x.id, x)); return [...m.values()]; };
-    S.clips = merge(S.clips, j.clips); S.routines = merge(S.routines, j.routines || []); S.logs = merge(S.logs, j.logs || []);
+    S.clips = merge(S.clips, j.clips); S.routines = merge(S.routines, j.routines || []); S.logs = merge(S.logs, j.logs || []); S.parts = [...new Set([...S.parts, ...(j.parts || [])])];
     save(); closeSheet(); toast(`Restored ${j.clips.length} clips`); route();
   } catch (x) { toast('That file isn’t a ClipForm backup'); }
 };
