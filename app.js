@@ -407,6 +407,7 @@ function watch(id) {
     <div class="flex items-center gap-gutter-sm flex-wrap">${c.end ? `<span class="${C.pill}">${ms('repeat', 'text-[14px]')}<span class="${C.mono}">${fmt(c.start || 0)} – ${fmt(c.end)}</span></span>` : ''}<span id="wpNote" class="${C.sub}"></span></div>
     ${cues.length ? `<article class="${C.card} p-gutter-lg flex flex-col gap-gutter-sm"><h3 class="font-title text-title-md">Key clip cues</h3><ul class="flex flex-col gap-gutter-xs font-body text-body-md text-light-on-surface-variant">${cues.map(x => `<li>• ${esc(x)}</li>`).join('')}</ul></article>` : ''}
     <div class="grid grid-cols-2 gap-gutter-sm"><a href="#edit/${c.id}" class="${C.btnS}">${ms('content_cut', 'text-[18px]')}<span class="font-label text-label-lg">Edit clip</span></a><button type="button" data-addto="${c.id}" class="${C.btnS}">${ms('playlist_add', 'text-[18px]')}<span class="font-label text-label-lg">Add to routine</span></button></div>
+    <button type="button" data-delclip="${c.id}" class="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-full text-light-error font-label text-label-lg">${ms('delete', 'text-[18px]')}Delete clip</button>
     ${safeUrl(c.url) ? `<a href="${esc(c.url)}" target="_blank" rel="noopener" class="font-label text-label-sm text-light-on-surface-variant text-center underline">Open original in ${p.name}</a>` : ''}`);
   sheetPlayer = mountPlayer($('#wp'), c, { start: c.start, end: c.end, loop: true, autoplay: true });
   const note = $('#wpNote');
@@ -423,7 +424,7 @@ function viewAdd(prefill, editId) {
   const rt = S.routines.find(r => r.items.some(i => i.clipId === draft.id));
   draft.routine = rt ? rt.id : (S.routines[0] && !ex ? '' : '');
   draft.newFile = null;
-  R.hdr().innerHTML = headerBack(ex ? 'Edit clip' : 'Trim & Save Clip', '', `<span id="platPill" class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container shrink-0"></span>`, ex ? '#library' : '#library');
+  R.hdr().innerHTML = headerBack(ex ? 'Edit clip' : 'Trim & Save Clip', '', `<div class="flex items-center gap-gutter-sm shrink-0"><span id="platPill" class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container shrink-0"></span>${ex ? `<button type="button" data-act="delclip" aria-label="Delete clip" class="${C.icon} text-light-error">${ms('delete', 'text-[20px]')}</button>` : ''}</div>`, '#library');
   R.view().innerHTML = `
     <section aria-label="Source video link" class="flex flex-col gap-gutter-sm">
       <label class="flex flex-col gap-1.5 w-full"><span class="${C.lab}">Imported video</span>
@@ -769,7 +770,7 @@ document.addEventListener('click', async e => {
   if (d.watch) return watch(d.watch);
   if (d.more) { const c = getClip(d.more); return openSheet(`<div class="flex items-center justify-between"><h2 class="${C.h1}">${esc(c.title)}</h2><button type="button" data-close aria-label="Close" class="${C.icon}">${ms('close', 'text-[20px]')}</button></div><a href="#edit/${c.id}" class="${C.btnS}">${ms('content_cut', 'text-[18px]')}<span class="font-label text-label-lg">Edit / re-trim clip</span></a><button type="button" data-addto="${c.id}" class="${C.btnS}">${ms('playlist_add', 'text-[18px]')}<span class="font-label text-label-lg">Add to routine</span></button><button type="button" data-cover-pick="${c.id}" class="${C.btnS}">${ms('add_photo_alternate', 'text-[18px]')}<span class="font-label text-label-lg">Set cover photo</span></button><button type="button" data-delclip="${c.id}" class="${C.btnS} text-light-error">${ms('delete', 'text-[18px]')}<span class="font-label text-label-lg">Delete clip</span></button>`); }
   if (d.coverPick) return pickCover(d.coverPick);
-  if (d.delclip) { if (!confirm('Delete this clip?')) return; delClip(d.delclip); closeSheet(); return viewLibrary(); }
+  if (d.delclip) { if (!confirm('Delete this clip?')) return; delClip(d.delclip); closeSheet(); toast('Clip deleted'); return route(); }
   if (d.addto) { closeSheet(); return addToSheet(d.addto); }
   if (d.addr) { const r = S.routines.find(x => x.id === d.addr); if (!r.items.some(i => i.clipId === d.clip)) r.items.push({ clipId: d.clip, sets: 3, reps: '10' }); save(); closeSheet(); toast('Added to ' + r.name); return route(); }
   if (d.newwith) { closeSheet(); return routineSheet(null, d.newwith); }
@@ -793,7 +794,7 @@ document.addEventListener('click', async e => {
   if (a === 'setE' && player) { draft.end = Math.ceil(player.time ? player.time() : player.lastT || 0); if (draft.end <= draft.start) { draft.end = 0; toast('End must be after start'); } return syncTrim(); }
   if (a === 'saveclip') return saveClip();
   if (a === 'addpart') { const n = (prompt('New body part (e.g. Forearms, Calves, Traps)') || '').trim().replace(/\s+/g, ' ').slice(0, 24); if (!n) return; const ex = allParts().find(p => p.toLowerCase() === n.toLowerCase()); const name = ex || n.charAt(0).toUpperCase() + n.slice(1); if (!ex) { S.parts.push(name); save(); } draft.part = name; redrawParts(); return toast(ex ? `${name} selected` : `${name} added`); }
-  if (a === 'delclip') { if (!confirm('Delete this clip?')) return; delClip(draft.id); return go('#library'); }
+  if (a === 'delclip') { if (!confirm('Delete this clip?')) return; delClip(draft.id); toast('Clip deleted'); return go('#library'); }
   if (a === 'goadd') return go('#add');
   if (a === 'newroutine') return routineSheet();
   if (a === 'saveroutine') { syncR(); rdraft.name = rdraft.name.trim(); if (!rdraft.name) { $('#rName').focus(); return toast('Name the routine'); } const i = S.routines.findIndex(r => r.id === rdraft.id); if (i >= 0) S.routines[i] = rdraft; else S.routines.push(rdraft); save(); closeSheet(); toast('Routine saved'); return route(); }
@@ -841,7 +842,11 @@ function delClip(id) { S.clips = S.clips.filter(c => c.id !== id); S.routines.fo
 const sp = new URLSearchParams(location.search);
 const shared = sp.get('url') || sp.get('text') || sp.get('title');
 if (shared) { history.replaceState(null, '', location.pathname + '#add/' + encodeURIComponent(shared)); }
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !S.gym && !$('#sheet').classList.contains('flex')) location.reload(); });
+}
 if (S.gym && !location.hash) location.hash = '#gym';
 route();
 })();
