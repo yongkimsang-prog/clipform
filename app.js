@@ -194,7 +194,74 @@ function lastSets(clipId) { for (const l of [...S.logs].sort((a, b) => b.ts - a.
 function lastKg(clipId) { const s = lastSets(clipId); return s ? Math.max(...s.map(x => +x.kg || 0)) : null; }
 function targetFor(clipId) { for (const r of S.routines) { const i = r.items.find(i => i.clipId === clipId); if (i) return i; } return null; }
 const segLen = c => (c.end ? c.end - (c.start || 0) : 0);
-function thumbFor(c) { return c.thumb && (c.thumb.startsWith('data:') || safeUrl(c.thumb)) ? c.thumb : (COVER[c.part] || ''); }
+function thumbFor(c) { return hasStatic(c) ? c.thumb : (COVER[c.part] || ''); }
+/* ---------- video covers ----------
+   1) a saved picture (YouTube thumbnail, your own cover photo, or one grabbed once from the link)
+   2) otherwise the platform's own player, paused, shows its cover inside the card */
+const hasStatic = c => { if (!c.thumb && c.platform === 'youtube' && c.vid) c.thumb = `https://i.ytimg.com/vi/${c.vid}/hqdefault.jpg`; return !!(c.thumb && (c.thumb.startsWith('data:') || (c.platform === 'youtube' && safeUrl(c.thumb)))); };
+function shrinkImage(blob, w = 480) {
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => { const k = Math.min(1, w / im.width), cv = document.createElement('canvas'); cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(u); try { res(cv.toDataURL('image/jpeg', 0.7)); } catch (e) { rej(e); } };
+    im.onerror = () => { URL.revokeObjectURL(u); rej(); }; im.src = u;
+  });
+}
+async function grabCover(url) {
+  try {
+    const r = await fetch('https://api.microlink.io/?embed=image.url&url=' + encodeURIComponent(url));
+    if (!r.ok) return '';
+    const b = await r.blob(); if (!/^image\//.test(b.type)) return '';
+    return await shrinkImage(b);
+  } catch (e) { return ''; }
+}
+let coverQueue = Promise.resolve();
+function ensureCover(c) {
+  if (hasStatic(c) || c.coverTried || !safeUrl(c.url) || !['tiktok', 'instagram', 'facebook', 'red'].includes(c.platform)) return;
+  c.coverTried = 1;
+  coverQueue = coverQueue.then(async () => {
+    const img = await grabCover(c.url);
+    const cur = getClip(c.id); if (!cur) return;
+    cur.coverTried = 1;
+    if (img) { cur.thumb = img; save(); $$(`[data-cover="${c.id}"]`).forEach(el => { el.innerHTML = `<img src="${img}" alt="" class="w-full h-full object-cover">`; }); }
+    else save();
+  });
+}
+function previewSrc(c) {
+  if (c.platform === 'tiktok' && c.vid) return `https://www.tiktok.com/player/v1/${encodeURIComponent(c.vid)}?controls=0&progress_bar=0&play_button=0&volume_control=0&fullscreen_button=0&timestamp=0&loop=0&autoplay=0&music_info=0&description=0&rel=0&native_context_menu=0&closed_caption=0`;
+  if (c.platform === 'instagram' && c.vid) return `https://www.instagram.com/${c.vid}/embed/`;
+  if (c.platform === 'facebook' && safeUrl(c.url)) return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(c.url)}&show_text=false&autoplay=false`;
+  return '';
+}
+/* big card picture: saved image, else live paused preview (lazy), else body-part placeholder */
+function coverMedia(c) {
+  const ph = `<div class="absolute inset-0 flex items-center justify-center bg-light-surface-container-high text-light-primary">${ms(ICON[c.part] || 'fitness_center', 'text-[32px]')}</div>`;
+  if (hasStatic(c)) return `<div data-cover="${c.id}" class="absolute inset-0"><img src="${esc(c.thumb)}" alt="" loading="lazy" class="w-full h-full object-cover"></div>`;
+  ensureCover(c);
+  const src = previewSrc(c);
+  return `<div data-cover="${c.id}" class="absolute inset-0">${ph}${src ? `<div class="absolute inset-0 overflow-hidden pointer-events-none" data-live="${esc(src)}" data-plat="${c.platform}"></div>` : ''}</div>`;
+}
+let liveObs = null;
+function mountLive(root = document) {
+  if (!('IntersectionObserver' in window)) return;
+  liveObs = liveObs || new IntersectionObserver(es => es.forEach(e => {
+    const el = e.target;
+    if (e.isIntersecting && !el.firstChild) {
+      const f = document.createElement('iframe'), p = el.dataset.plat;
+      f.src = el.dataset.live; f.loading = 'lazy'; f.tabIndex = -1; f.setAttribute('aria-hidden', 'true'); f.setAttribute('scrolling', 'no');
+      f.className = 'absolute left-0 w-full border-0 pointer-events-none';
+      if (p === 'tiktok') { f.style.aspectRatio = '9/16'; f.style.top = '50%'; f.style.transform = 'translateY(-50%)'; }
+      else if (p === 'instagram') { f.style.height = '200%'; f.style.top = '-54px'; }
+      else { f.style.height = '100%'; f.style.top = '0'; }
+      el.appendChild(f);
+    } else if (!e.isIntersecting && el.firstChild && e.boundingClientRect.top > innerHeight * 3 || (!e.isIntersecting && el.firstChild && e.boundingClientRect.bottom < -innerHeight * 3)) { el.innerHTML = ''; }
+  }), { rootMargin: '300px 0px' });
+  root.querySelectorAll('[data-live]').forEach(el => liveObs.observe(el));
+}
+async function pickCover(id) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+  inp.onchange = async () => { const f = inp.files[0]; if (!f) return; try { const c = getClip(id); c.thumb = await shrinkImage(f); c.coverTried = 1; save(); closeSheet(); toast('Cover updated'); route(); } catch (e) { toast('Couldn’t read that picture'); } };
+  inp.click();
+}
 function thumbImg(c, cls) {
   const src = thumbFor(c);
   const fb = COVER[c.part] || '';
@@ -277,6 +344,7 @@ function viewLibrary() {
       <div class="grid grid-cols-1 gap-gutter-lg">${list.map(clipCard).join('') || (S.clips.length ? `<p class="${C.sub}">No clips match.</p>` : emptyLibrary())}</div>
     </section>`;
   R.foot().innerHTML = nav('library');
+  mountLive(R.view());
   $('#quick').onsubmit = e => { e.preventDefault(); const v = $('#quickUrl').value.trim(); go('#add/' + encodeURIComponent(v || '')); };
   const qi = $('#q'); if (qi) { qi.oninput = () => { ui.q = qi.value; const pos = qi.selectionStart; viewLibrary(); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); }; }
 }
@@ -285,7 +353,7 @@ function clipCard(c) {
   const meta = [c.part, t ? `${t.sets} × ${t.reps}` : '', lk ? `Last ${kg(lk)} kg` : ''].filter(Boolean).join(' · ');
   return `<article class="w-full rounded-lg bg-light-surface-container-lowest border border-light-outline-variant overflow-hidden flex flex-col hover:border-light-primary transition-colors duration-state-change ease-state-change">
     <button type="button" data-watch="${c.id}" class="relative aspect-video w-full bg-light-surface-container overflow-hidden text-left" aria-label="Play ${esc(c.title)}">
-      ${thumbImg(c, 'w-full h-full object-cover')}
+      ${coverMedia(c)}
       <div class="absolute top-3 left-3 ${C.pill}">${ms(p.icon, 'text-[14px]')}<span class="font-label text-label-sm">${p.name}</span></div>
       <div class="absolute bottom-3 right-3 ${C.pill}">${ms('content_cut', 'text-[14px]')}<span class="${C.mono}">${len ? fmt(len) : 'Full'}</span></div>
     </button>
@@ -408,6 +476,7 @@ async function linkChanged(raw) {
   if (draft.url !== p.url) return;
   if (info.vid && !draft.vid) { draft.vid = info.vid; reloadPlayer(); }
   if (info.thumb) draft.thumb = info.thumb;
+  if (!hasStatic(draft) && ['tiktok', 'instagram', 'facebook', 'red'].includes(draft.platform)) { grabCover(p.url).then(img => { if (img && draft && draft.url === p.url) { draft.thumb = img; draft.coverTried = 1; } }); }
   if (info.author) draft.author = info.author;
   if (info.title && !$('#fTitle').value.trim()) { const t = info.title.replace(/#\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 60); if (t) { $('#fTitle').value = t; draft.title = t; } }
   updateMeta();
@@ -470,7 +539,7 @@ async function saveClip() {
   if (!draft.url && !draft.hasFile) return toast('Paste a video link or attach a video');
   if (!draft.title) { $('#fTitle').focus(); return toast('Name the exercise'); }
   if (draft.newFile) { try { await IDB.put(draft.id, draft.newFile); } catch (e) { return toast('Couldn’t store the video on this device'); } }
-  const c = { id: draft.id, url: draft.url, platform: draft.platform || 'file', vid: draft.vid, title: draft.title, part: draft.part, start: +draft.start || 0, end: +draft.end || 0, dur: draft.dur || 0, notes: draft.notes, thumb: draft.thumb, author: draft.author, hasFile: !!draft.hasFile, created: draft.created || Date.now() };
+  const c = { id: draft.id, url: draft.url, platform: draft.platform || 'file', vid: draft.vid, title: draft.title, part: draft.part, start: +draft.start || 0, end: +draft.end || 0, dur: draft.dur || 0, notes: draft.notes, thumb: draft.thumb, author: draft.author, hasFile: !!draft.hasFile, coverTried: draft.coverTried || 0, created: draft.created || Date.now() };
   if (c.platform === 'file' && c.url) c.platform = parseLink(c.url).platform;
   const i = S.clips.findIndex(x => x.id === c.id); if (i >= 0) S.clips[i] = c; else S.clips.push(c);
   /* routine membership */
@@ -676,7 +745,8 @@ document.addEventListener('click', async e => {
   if ('close' in d) return closeSheet();
   if (d.exitgym && S.gym) { e.preventDefault(); return go('#routines'); }
   if (d.watch) return watch(d.watch);
-  if (d.more) { const c = getClip(d.more); return openSheet(`<div class="flex items-center justify-between"><h2 class="${C.h1}">${esc(c.title)}</h2><button type="button" data-close aria-label="Close" class="${C.icon}">${ms('close', 'text-[20px]')}</button></div><a href="#edit/${c.id}" class="${C.btnS}">${ms('content_cut', 'text-[18px]')}<span class="font-label text-label-lg">Edit / re-trim clip</span></a><button type="button" data-addto="${c.id}" class="${C.btnS}">${ms('playlist_add', 'text-[18px]')}<span class="font-label text-label-lg">Add to routine</span></button><button type="button" data-delclip="${c.id}" class="${C.btnS} text-light-error">${ms('delete', 'text-[18px]')}<span class="font-label text-label-lg">Delete clip</span></button>`); }
+  if (d.more) { const c = getClip(d.more); return openSheet(`<div class="flex items-center justify-between"><h2 class="${C.h1}">${esc(c.title)}</h2><button type="button" data-close aria-label="Close" class="${C.icon}">${ms('close', 'text-[20px]')}</button></div><a href="#edit/${c.id}" class="${C.btnS}">${ms('content_cut', 'text-[18px]')}<span class="font-label text-label-lg">Edit / re-trim clip</span></a><button type="button" data-addto="${c.id}" class="${C.btnS}">${ms('playlist_add', 'text-[18px]')}<span class="font-label text-label-lg">Add to routine</span></button><button type="button" data-cover-pick="${c.id}" class="${C.btnS}">${ms('add_photo_alternate', 'text-[18px]')}<span class="font-label text-label-lg">Set cover photo</span></button><button type="button" data-delclip="${c.id}" class="${C.btnS} text-light-error">${ms('delete', 'text-[18px]')}<span class="font-label text-label-lg">Delete clip</span></button>`); }
+  if (d.coverPick) return pickCover(d.coverPick);
   if (d.delclip) { if (!confirm('Delete this clip?')) return; delClip(d.delclip); closeSheet(); return viewLibrary(); }
   if (d.addto) { closeSheet(); return addToSheet(d.addto); }
   if (d.addr) { const r = S.routines.find(x => x.id === d.addr); if (!r.items.some(i => i.clipId === d.clip)) r.items.push({ clipId: d.clip, sets: 3, reps: '10' }); save(); closeSheet(); toast('Added to ' + r.name); return route(); }
