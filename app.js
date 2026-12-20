@@ -55,9 +55,11 @@ function toast(t) { const e = $('#toast'); e.textContent = t; e.style.opacity = 
 /* ================= storage ================= */
 const KEY = 'clipform.v1';
 const S = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })();
-S.clips = S.clips || []; S.routines = S.routines || []; S.logs = S.logs || []; S.rest = S.rest || 90; S.parts = S.parts || [];
-const allParts = () => { const extra = S.clips.map(c => c.part).filter(p => p && !PARTS.includes(p) && !S.parts.includes(p)); return [...PARTS, ...S.parts, ...new Set(extra)]; };
-function save() { try { localStorage.setItem(KEY, JSON.stringify({ clips: S.clips, routines: S.routines, logs: S.logs, rest: S.rest, parts: S.parts, gym: S.gym || null })); } catch (e) { toast('Storage full — export a backup'); } }
+S.clips = S.clips || []; S.routines = S.routines || []; S.logs = S.logs || []; S.rest = S.rest || 90; S.parts = S.parts || []; S.alias = S.alias || {};
+if (!S.partList) S.partList = [...PARTS, ...S.parts.filter(p => !PARTS.includes(p))];
+const base = p => S.alias[p] || p;
+const allParts = () => { const extra = S.clips.map(c => c.part).filter(p => p && !S.partList.includes(p)); return [...S.partList, ...new Set(extra)]; };
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ clips: S.clips, routines: S.routines, logs: S.logs, rest: S.rest, parts: S.parts, partList: S.partList, alias: S.alias, gym: S.gym || null })); } catch (e) { toast('Storage full — export a backup'); } }
 const getClip = id => S.clips.find(c => c.id === id);
 
 /* video files (for RedNote / screen recordings) live in IndexedDB */
@@ -232,7 +234,7 @@ function lastSets(clipId) { for (const l of [...S.logs].sort((a, b) => b.ts - a.
 function lastKg(clipId) { const s = lastSets(clipId); return s ? Math.max(...s.map(x => +x.kg || 0)) : null; }
 function targetFor(clipId) { for (const r of S.routines) { const i = r.items.find(i => i.clipId === clipId); if (i) return i; } return null; }
 const segLen = c => (c.end ? c.end - (c.start || 0) : 0);
-function thumbFor(c) { return hasStatic(c) ? c.thumb : (COVER[c.part] || ''); }
+function thumbFor(c) { return hasStatic(c) ? c.thumb : (COVER[base(c.part)] || ''); }
 /* ---------- video covers ----------
    1) a saved picture (YouTube thumbnail, your own cover photo, or one grabbed once from the link)
    2) otherwise the platform's own player, paused, shows its cover inside the card */
@@ -272,7 +274,7 @@ function previewSrc(c) {
 }
 /* big card picture: saved image, else live paused preview (lazy), else body-part placeholder */
 function coverMedia(c) {
-  const ph = `<div class="absolute inset-0 flex items-center justify-center bg-light-surface-container-high text-light-primary">${ms(ICON[c.part] || 'fitness_center', 'text-[32px]')}</div>`;
+  const ph = `<div class="absolute inset-0 flex items-center justify-center bg-light-surface-container-high text-light-primary">${ms(ICON[base(c.part)] || 'fitness_center', 'text-[32px]')}</div>`;
   if (hasStatic(c)) return `<div data-cover="${c.id}" class="absolute inset-0"><img src="${esc(c.thumb)}" alt="" loading="lazy" class="w-full h-full object-cover"></div>`;
   ensureCover(c);
   const src = previewSrc(c);
@@ -302,9 +304,9 @@ async function pickCover(id) {
 }
 function thumbImg(c, cls) {
   const src = thumbFor(c);
-  const fb = COVER[c.part] || '';
+  const fb = COVER[base(c.part)] || '';
   return src ? `<img src="${esc(src)}" alt="" loading="lazy" class="${cls}" ${fb && src !== fb ? `onerror="this.onerror=null;this.src='${fb}'"` : ''}>`
-    : `<div class="${cls} flex items-center justify-center bg-light-surface-container-high text-light-primary">${ms(ICON[c.part] || 'fitness_center', 'text-[28px]')}</div>`;
+    : `<div class="${cls} flex items-center justify-center bg-light-surface-container-high text-light-primary">${ms(ICON[base(c.part)] || 'fitness_center', 'text-[28px]')}</div>`;
 }
 const weekLogs = (off = 0) => { const s = weekStart().getTime() - off * 7 * 864e5; return S.logs.filter(l => l.ts >= s && l.ts < s + 7 * 864e5); };
 function todaysRoutine() { const d = dayIdx(); return S.routines.find(r => (r.days || []).includes(d)) || null; }
@@ -438,6 +440,7 @@ function watch(id) {
 /* ================= ADD / EDIT ================= */
 let draft = null;
 function viewAdd(prefill, editId) {
+  ui.editParts = false;
   const ex = editId ? getClip(editId) : null;
   if (editId && !ex) return go('#library');
   draft = ex ? JSON.parse(JSON.stringify(ex)) : { id: uid(), url: '', platform: '', vid: '', title: '', part: ui.part !== 'all' ? ui.part : 'Chest', start: 0, end: 0, notes: '', thumb: '', author: '', created: Date.now() };
@@ -468,7 +471,7 @@ function viewAdd(prefill, editId) {
     </section>
     <section aria-label="Exercise classification" class="flex flex-col gap-gutter-lg">
       <label class="flex flex-col gap-1.5 w-full"><span class="${C.lab}">Exercise name</span><input id="fTitle" type="text" value="${esc(draft.title)}" placeholder="e.g. Incline Dumbbell Press" class="${C.input}"></label>
-      <div class="flex flex-col gap-gutter-sm"><span class="${C.lab}">Body part</span><div id="fParts" class="flex flex-wrap gap-gutter-sm" role="group" aria-label="Select body part">${partChips()}</div></div>
+      <div class="flex flex-col gap-gutter-sm"><div class="flex items-center justify-between"><span class="${C.lab}">Body part</span><button type="button" id="editPartsBtn" data-act="editparts" class="font-label text-label-lg text-light-primary">${ui.editParts ? 'Done' : 'Edit list'}</button></div><div id="fParts" class="flex flex-wrap gap-gutter-sm" role="group" aria-label="Select body part">${partChips()}</div><p id="partsHint" class="font-body text-body-sm text-light-on-surface-variant ${ui.editParts ? '' : 'hidden'}">Tap a part to rename it (your clips and history update too), or × to remove it from the list.</p></div>
       <label class="flex flex-col gap-1.5 w-full"><span class="${C.lab}">Form cues <span class="font-body text-body-sm text-light-on-surface-variant">(one per line)</span></span><textarea id="fNotes" rows="3" placeholder="Tuck elbows 45°&#10;Pause 1s at the stretch" class="${C.input}">${esc(draft.notes)}</textarea></label>
       <div class="rounded-lg bg-light-surface-container-low border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-sm">
         <span class="font-label text-label-sm text-light-on-surface-variant">Add to routine</span>
@@ -495,10 +498,25 @@ function viewAdd(prefill, editId) {
   else { syncTrim(); updateMeta(); setTimeout(() => url.focus(), 50); }
 }
 function partChips() {
-  return allParts().map(p => { const own = S.parts.includes(p); return `<button type="button" data-fpart="${esc(p)}" aria-pressed="${draft.part === p}" class="${draft.part === p ? C.chipOn : C.chipOff}${own ? ' pr-2 gap-1' : ''}"><span class="font-label text-label-lg">${esc(p)}</span>${own ? `<span data-delpart="${esc(p)}" role="button" aria-label="Remove ${esc(p)}" class="w-6 h-6 -mr-1 rounded-full flex items-center justify-center opacity-70 hover:opacity-100">${ms('close', 'text-[16px]')}</span>` : ''}</button>`; }).join('')
-    + `<button type="button" data-act="addpart" class="inline-flex items-center justify-center gap-1 min-h-[36px] px-4 py-1.5 rounded-full border border-dashed border-light-primary text-light-primary shrink-0">${ms('add', 'text-[18px]')}<span class="font-label text-label-lg">Add body part</span></button>`;
+  const ed = ui.editParts;
+  return allParts().map(p => `<button type="button" ${ed ? `data-renpart="${esc(p)}"` : `data-fpart="${esc(p)}"`} aria-pressed="${draft.part === p}" class="${draft.part === p && !ed ? C.chipOn : C.chipOff}${ed ? ' pr-2 gap-1 border-dashed' : ''}">${ed ? ms('edit', 'text-[16px] opacity-70') : ''}<span class="font-label text-label-lg">${esc(p)}</span>${ed ? `<span data-delpart="${esc(p)}" role="button" aria-label="Remove ${esc(p)}" class="w-7 h-7 -mr-1 rounded-full flex items-center justify-center text-light-error">${ms('close', 'text-[16px]')}</span>` : ''}</button>`).join('')
+    + (ed ? '' : `<button type="button" data-act="addpart" class="inline-flex items-center justify-center gap-1 min-h-[36px] px-4 py-1.5 rounded-full border border-dashed border-light-primary text-light-primary shrink-0">${ms('add', 'text-[18px]')}<span class="font-label text-label-lg">Add body part</span></button>`);
 }
-function redrawParts() { const el = $('#fParts'); if (el) el.innerHTML = partChips(); syncTrim(); }
+function renamePart(oldN, newN) {
+  const ex = allParts().find(p => p.toLowerCase() === newN.toLowerCase() && p !== oldN);
+  if (ex && !confirm(`“${ex}” already exists. Merge “${oldN}” into it?`)) return false;
+  const target = ex || newN;
+  S.partList = ex ? S.partList.filter(p => p !== oldN) : S.partList.map(p => p === oldN ? target : p);
+  if (!S.partList.includes(target)) S.partList.push(target);
+  S.clips.forEach(c => { if (c.part === oldN) c.part = target; });
+  S.logs.forEach(l => l.entries.forEach(e => { if (e.part === oldN) e.part = target; }));
+  if (!S.alias[target]) S.alias[target] = base(oldN); delete S.alias[oldN];
+  S.parts = S.parts.map(p => p === oldN ? target : p);
+  if (draft && draft.part === oldN) draft.part = target;
+  if (ui.part === oldN) ui.part = target;
+  save(); return true;
+}
+function redrawParts() { const el = $('#fParts'); if (el) el.innerHTML = partChips(); const b = $('#editPartsBtn'); if (b) b.textContent = ui.editParts ? 'Done' : 'Edit list'; const h = $('#partsHint'); if (h) h.classList.toggle('hidden', !ui.editParts); syncTrim(); }
 function updateMeta() {
   const p = PLAT[draft.platform];
   const pill = $('#platPill'); if (pill) pill.innerHTML = p ? `${ms(p.icon, 'text-[14px]')}<span class="font-label text-label-sm">${p.name}</span>` : '';
@@ -735,7 +753,7 @@ function viewProgress() {
   const now = new Date(), mk = ymd(now).slice(0, 7), L = [...S.logs].sort((a, b) => b.ts - a.ts);
   const month = L.filter(l => l.date.startsWith(mk));
   const thisW = weekLogs(), lastW = weekLogs(1);
-  const filt = e => ui.prog === 'all' || (ui.prog === 'upper' ? UPPER : LOWER).includes(e.part);
+  const filt = e => ui.prog === 'all' || (ui.prog === 'upper' ? UPPER : LOWER).includes(base(e.part));
   const volOf = logs => logs.reduce((a, l) => a + l.entries.filter(filt).reduce((b, e) => b + e.sets.reduce((x, s) => x + s.kg * s.reps, 0), 0), 0);
   const wv = volOf(thisW), lv = volOf(lastW);
   const weeks = []; for (let i = 5; i >= 0; i--) weeks.push(volOf(weekLogs(i)));
@@ -799,6 +817,8 @@ document.addEventListener('click', async e => {
   if (d.start) return startGym(d.start);
   if (d.editr) return routineSheet(d.editr);
   const dp = e.target.closest('[data-delpart]');
+  if (dp) { const p = dp.dataset.delpart, n = S.clips.filter(c => c.part === p).length; if (!confirm(n ? `${n} clip${n > 1 ? 's use' : ' uses'} “${p}”. Remove it from the list? Those clips keep the tag until you change them.` : `Remove “${p}” from the list?`)) return; S.partList = S.partList.filter(x => x !== p); S.parts = S.parts.filter(x => x !== p); save(); return redrawParts(); }
+  if (d.renpart) { const o = d.renpart, n = (prompt(`Rename “${o}” to:`, o) || '').trim().replace(/\s+/g, ' ').slice(0, 24); if (!n || n === o) return; if (renamePart(o, n)) { toast('Renamed to ' + n); redrawParts(); } return; }
   if (dp) { const p = dp.dataset.delpart, n = S.clips.filter(c => c.part === p).length; if (n && !confirm(`${n} clip${n > 1 ? 's use' : ' uses'} “${p}”. Remove it from the list? Those clips keep their tag.`)) return; S.parts = S.parts.filter(x => x !== p); save(); if (draft && draft.part === p && !n) draft.part = 'Chest'; return redrawParts(); }
   if (d.fpart) { draft.part = d.fpart; return redrawParts(); }
   if (d.rday != null) { syncR(); const i = +d.rday; rdraft.days = rdraft.days.includes(i) ? rdraft.days.filter(x => x !== i) : [...rdraft.days, i]; return drawRoutineSheet(S.routines.some(r => r.id === rdraft.id)); }
@@ -814,7 +834,8 @@ document.addEventListener('click', async e => {
   if (a === 'setS' && player) { draft.start = Math.floor(player.time ? player.time() : player.lastT || 0); if (draft.end && draft.end <= draft.start) draft.end = 0; return syncTrim(); }
   if (a === 'setE' && player) { draft.end = Math.ceil(player.time ? player.time() : player.lastT || 0); if (draft.end <= draft.start) { draft.end = 0; toast('End must be after start'); } return syncTrim(); }
   if (a === 'saveclip') return saveClip();
-  if (a === 'addpart') { const n = (prompt('New body part (e.g. Forearms, Calves, Traps)') || '').trim().replace(/\s+/g, ' ').slice(0, 24); if (!n) return; const ex = allParts().find(p => p.toLowerCase() === n.toLowerCase()); const name = ex || n.charAt(0).toUpperCase() + n.slice(1); if (!ex) { S.parts.push(name); save(); } draft.part = name; redrawParts(); return toast(ex ? `${name} selected` : `${name} added`); }
+  if (a === 'editparts') { ui.editParts = !ui.editParts; return redrawParts(); }
+  if (a === 'addpart') { const n = (prompt('New body part (e.g. Forearms, Calves, Traps)') || '').trim().replace(/\s+/g, ' ').slice(0, 24); if (!n) return; const ex = allParts().find(p => p.toLowerCase() === n.toLowerCase()); const name = ex || n.charAt(0).toUpperCase() + n.slice(1); if (!ex) { S.parts.push(name); S.partList.push(name); save(); } draft.part = name; redrawParts(); return toast(ex ? `${name} selected` : `${name} added`); }
   if (a === 'delclip') { if (!confirm('Delete this clip?')) return; delClip(draft.id); toast('Clip deleted'); return go('#library'); }
   if (a === 'goadd') return go('#add');
   if (a === 'newroutine') return routineSheet();
@@ -828,7 +849,7 @@ document.addEventListener('click', async e => {
   if (a === 'finish') return finishGym();
   if (a === 'discard') { if (!confirm('Discard this workout? Logged sets will be lost.')) return; S.gym = null; restEnd = 0; save(); return go('#routines'); }
   if (a === 'backup') return backupSheet();
-  if (a === 'export') { const blob = new Blob([JSON.stringify({ app: 'ClipForm', v: 1, at: new Date().toISOString(), clips: S.clips, routines: S.routines, logs: S.logs, parts: S.parts }, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = `clipform-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); return toast('Backup downloaded'); }
+  if (a === 'export') { const blob = new Blob([JSON.stringify({ app: 'ClipForm', v: 1, at: new Date().toISOString(), clips: S.clips, routines: S.routines, logs: S.logs, parts: S.parts, partList: S.partList, alias: S.alias }, null, 1)], { type: 'application/json' }); const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = `clipform-backup-${today()}.json`; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 3000); return toast('Backup downloaded'); }
   if (a === 'import') return $('#importFile').click();
 });
 /* re-render gym panel without reloading the video */
@@ -851,7 +872,7 @@ $('#importFile').onchange = async e => {
   try {
     const j = JSON.parse(await f.text()); if (!j.clips) throw 0;
     const merge = (a, b) => { const m = new Map(a.map(x => [x.id, x])); b.forEach(x => m.set(x.id, x)); return [...m.values()]; };
-    S.clips = merge(S.clips, j.clips); S.routines = merge(S.routines, j.routines || []); S.logs = merge(S.logs, j.logs || []); S.parts = [...new Set([...S.parts, ...(j.parts || [])])];
+    S.clips = merge(S.clips, j.clips); S.routines = merge(S.routines, j.routines || []); S.logs = merge(S.logs, j.logs || []); S.parts = [...new Set([...S.parts, ...(j.parts || [])])]; if (j.partList) S.partList = [...new Set([...S.partList, ...j.partList])]; Object.assign(S.alias, j.alias || {});
     save(); closeSheet(); toast(`Restored ${j.clips.length} clips`); route();
   } catch (x) { toast('That file isn’t a ClipForm backup'); }
 };
