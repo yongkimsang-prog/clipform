@@ -102,6 +102,18 @@ async function resolveFb(u) {
   } catch (e) {}
   return (fbCache[u] = out);
 }
+const directCache = {};
+async function resolveDirect(u) {
+  if (directCache[u] !== undefined) return directCache[u];
+  let mp4 = '';
+  try {
+    const j = await getJSON('https://api.microlink.io/?video=true&url=' + encodeURIComponent(u));
+    const d = (j && j.data) || {};
+    mp4 = safeUrl(d.video && d.video.url) || '';
+    if (!mp4) { const all = deepDecode(JSON.stringify(j)); mp4 = (all.match(/https:\/\/[^"'\s]+?\.(?:xhscdn|xiaohongshu)\.com\/[^"'\s]+?(?:\.mp4|stream\/[^"'\s]+)/) || [])[0] || ''; }
+  } catch (e) {}
+  return (directCache[u] = mp4);
+}
 async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(r.status); return r.json(); }
 /* Fill in id / title / thumbnail using the platforms' public oEmbed endpoints. */
 async function enrich(p) {
@@ -155,6 +167,16 @@ function mountPlayer(box, c, opts = {}) {
     wrap.innerHTML = `<div class="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-light-inverse-on-surface">${ms('videocam_off', 'text-[32px]')}<p class="font-body text-body-md">${msg}</p></div>`;
   };
 
+  const playDirect = (src, failMsg) => {
+    wrap.innerHTML = ''; if (isPortrait(c)) portrait(); else wrap.style.aspectRatio = '16/9';
+    const v = document.createElement('video'); v.src = src; v.playsInline = true; v.controls = true; v.autoplay = !!opts.autoplay; v.muted = !!opts.muted; v.preload = 'metadata'; v.className = 'absolute inset-0 w-full h-full object-contain bg-black';
+    v.setAttribute('referrerpolicy', 'no-referrer');
+    v.onloadedmetadata = () => { d = v.duration; if (v.videoWidth < v.videoHeight) portrait(); v.currentTime = st; opts.onReady && opts.onReady(d); };
+    v.ontimeupdate = () => tick(v.currentTime, v.duration); v.onended = () => { if (loop) { v.currentTime = st; v.play(); } };
+    v.onerror = () => fallback(failMsg);
+    wrap.appendChild(v);
+    Object.assign(api, { canSeek: true, seek: x => { v.currentTime = x; }, play: () => v.play().catch(() => {}), pause: () => v.pause(), rate: r => v.playbackRate = r, destroy() { dead = true; v.pause(); v.removeAttribute('src'); } });
+  };
   if (c.platform === 'file' || c.hasFile) {
     IDB.get(c.id).then(blob => {
       if (dead) return;
@@ -208,23 +230,21 @@ function mountPlayer(box, c, opts = {}) {
     fallback('Opening Facebook link…');
     resolveFb(c.url).then(({ id, mp4 }) => {
       if (dead) return;
-      if (!id && mp4) {
-        /* play Facebook's own video file inside the app (supports start/end looping) */
-        wrap.innerHTML = ''; if (isPortrait(c)) portrait(); else wrap.style.aspectRatio = '16/9';
-        const v = document.createElement('video'); v.src = mp4; v.playsInline = true; v.controls = true; v.autoplay = !!opts.autoplay; v.muted = !!opts.muted; v.className = 'absolute inset-0 w-full h-full object-contain bg-black';
-        v.onloadedmetadata = () => { d = v.duration; if (v.videoWidth < v.videoHeight) portrait(); v.currentTime = st; opts.onReady && opts.onReady(d); };
-        v.ontimeupdate = () => tick(v.currentTime, v.duration); v.onended = () => { if (loop) { v.currentTime = st; v.play(); } };
-        v.onerror = () => fallback('Facebook blocked this video from playing outside its app. Attach a screen recording of it in Edit instead.');
-        wrap.appendChild(v);
-        Object.assign(api, { canSeek: true, seek: x => { v.currentTime = x; }, play: () => v.play().catch(() => {}), pause: () => v.pause(), rate: r => v.playbackRate = r, destroy() { dead = true; v.pause(); v.removeAttribute('src'); } });
-        return;
-      }
+      if (!id && mp4) { playDirect(mp4, 'Facebook blocked this video from playing outside its app. Attach a screen recording of it in Edit instead.'); return; }
       if (id) { const s0 = getClip(c.id); if (s0) { s0.vid = id; save(); } if (draft && draft.id === c.id) draft.vid = id; c.vid = id; wrap.innerHTML = ''; if (isPortrait(c)) portrait(); else wrap.style.aspectRatio = '16/9'; play(id); }
       else fallback('Couldn’t open this Facebook short link. Tap “Open original in Facebook”, copy the address it lands on (facebook.com/reel/… or /videos/…), then paste it in Edit clip. Private or group videos can’t play outside Facebook — attach a screen recording instead.');
     });
     return api;
   }
-  if (c.platform === 'red') { fallback('RedNote doesn’t allow its videos to play inside other apps. Save the video (or screen-record it) and attach it in Edit — it will then play and loop here.'); return api; }
+  if (c.platform === 'red') {
+    fallback('Opening RedNote video…');
+    resolveDirect(c.url).then(mp4 => {
+      if (dead) return;
+      if (mp4) playDirect(mp4, 'RedNote blocked this video from playing outside its app. Save it (or screen-record it) and attach it in Edit — it will then play and loop here.');
+      else fallback('Couldn’t open this RedNote video. Save it (or screen-record it) and attach it in Edit — it will then play and loop here.');
+    });
+    return api;
+  }
   fallback('This link can’t be played in-app. Attach the video file in Edit to watch it here.');
   return api;
 }
@@ -524,7 +544,7 @@ function updateMeta() {
   const h = $('#fHint'); if (!h) return;
   const raw = $('#fUrl').value.trim();
   h.textContent = !raw ? '' : !draft.url ? 'No link found — paste the full https:// link.' :
-    draft.platform === 'red' ? 'RedNote can’t play inside other apps. Attach the saved video below to watch it here.' :
+    draft.platform === 'red' ? 'RedNote has no official player, so ClipForm plays the video file directly. If it won’t load, attach the saved video below.' :
     draft.platform === 'tiktok' && !draft.vid ? 'Reading TikTok link…' : '';
 }
 async function linkChanged(raw) {
@@ -576,7 +596,7 @@ function reloadPlayer() {
     $$('.set-now').forEach(b => b.classList.remove('hidden'));
     return;
   }
-  player = mountPlayer(box, c, { maxH: 46, start: draft.start, end: draft.end, loop: true, onReady: d => d && setDur(d), onTime: (t, d) => { if (d && Math.round(d) !== Math.round(draft.dur || 0)) setDur(d); onT(t); } });
+  player = mountPlayer(box, c, { maxH: 46, start: draft.start, end: draft.end, loop: true, onReady: d => { if (d) setDur(d); $$('.set-now').forEach(b => b.classList.toggle('hidden', !(player && player.canSeek))); }, onTime: (t, d) => { if (d && Math.round(d) !== Math.round(draft.dur || 0)) setDur(d); onT(t); } });
   $$('.set-now').forEach(b => b.classList.toggle('hidden', !player.canSeek));
   syncTrim();
 }
@@ -594,7 +614,7 @@ function syncTrim() {
   const n = $('#trimNote');
   if (n) n.textContent = !draft.platform ? 'Paste a link to load the video, then drag Start and End.' :
     ['instagram', 'facebook'].includes(draft.platform) ? `${PLAT[draft.platform].name} doesn’t report the video length or let apps jump to a time. Set your marks; they show beside the video when you play it.` :
-    draft.platform === 'tiktok' || draft.platform === 'youtube' || draft.platform === 'file' ? 'Play the video and tap “Use current” to set start and end exactly. The clip loops between them.' : '';
+    draft.platform === 'tiktok' || draft.platform === 'youtube' || draft.platform === 'file' || draft.platform === 'red' ? 'Play the video and tap “Use current” to set start and end exactly. The clip loops between them.' : '';
 }
 async function saveClip() {
   draft.title = ($('#fTitle').value || '').trim(); draft.notes = $('#fNotes').value.trim();
